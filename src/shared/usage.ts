@@ -1,6 +1,6 @@
 import type { TokenMetrics } from './metrics.ts';
 import { modelTotals, seriesOf, type Series } from './series.ts';
-import { lastDays, lastMonths } from './time.ts';
+import { lastDays, lastMonths, MONTHS } from './time.ts';
 
 /**
  * The numbers behind the usage panels of a profile: a year of days, totals by period, and
@@ -9,8 +9,6 @@ import { lastDays, lastMonths } from './time.ts';
  */
 
 type Day = TokenMetrics['dated'][number];
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const todayOf = (tokens: TokenMetrics) => tokens.daily.at(-1)!.date;
 

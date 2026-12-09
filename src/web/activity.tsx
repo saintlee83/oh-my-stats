@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { commas, compact, percent, providerName } from '../shared/format.ts';
+import { commas, compact, percent, providerName, shareOf } from '../shared/format.ts';
 import { providerMix } from '../shared/insights.ts';
 import type { TokenMetrics } from '../shared/metrics.ts';
 import { seriesOf, type Series } from '../shared/series.ts';
@@ -8,6 +8,7 @@ import type { Part } from '../server/pages.ts';
 import { ProviderLabel } from './common.tsx';
 import { UsageCalendar } from './days.tsx';
 import { TabbedPanel } from './panes.tsx';
+import { TrendPanels } from './trends.tsx';
 
 /** The panels the public profile and the private dashboard share: usage over time, the token mix, and how to embed a profile. */
 
@@ -73,9 +74,6 @@ const dayCount = (count: number) => `${commas(count)} ${count === 1 ? 'day' : 'd
 
 /** A series color. The stylesheet has `--s1` to `--s8`, and `--s0` for names drawn together. */
 const seriesColor = (slot: number): CSSProperties => ({ background: `var(--s${slot})` });
-
-/** A share so small that its figure would read as nothing says so instead. */
-const shareOf = (share: number) => (share > 0 && share < 0.001 ? '<0.1%' : percent(share));
 
 interface ShareRow {
   key: string;
@@ -291,6 +289,7 @@ export function ActivityPanels({ tokens, days, children }: { tokens: TokenMetric
           )}
         </section>
       </div>
+      <TrendPanels tokens={tokens} />
     </>
   );
 }

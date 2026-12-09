@@ -301,9 +301,10 @@ test('device periods use local Codex logs and each machine’s own Claude daily 
   // A machine-wide lifetime figure without a model split still belongs to it.
   b.totals!.claude = { scope: 'machine', asOf: '2026-11-08', total: 200, daily: { '2026-10-20': 150 } };
   const metrics = compute([a, b]);
+  // Each month holds the dated tokens a machine counted, as its last 7 and 30 days do.
   assert.deepEqual(metrics.machines, [
-    { id: a.id, total: 1081, last7: 12, last30: 622 },
-    { id: b.id, total: 217, last7: 7, last30: 167 },
+    { id: a.id, total: 1081, last7: 12, last30: 622, monthly: [{ month: '2026-10', total: 660 }, { month: '2026-11', total: 21 }] },
+    { id: b.id, total: 217, last7: 7, last30: 167, monthly: [{ month: '2026-10', total: 160 }, { month: '2026-11', total: 7 }] },
   ]);
   assert.equal(metrics.total - metrics.machines.reduce((s, row) => s + row.total, 0), 480);
 });

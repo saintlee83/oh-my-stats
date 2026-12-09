@@ -69,6 +69,21 @@ export interface TokenToolRow {
   };
 }
 
+/** One month of logged responses, each model's most used first. */
+export interface LoggedMonth {
+  month: string;
+  models: {
+    model: string;
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    responses: number;
+    /** At list price, or null for a model without a known price. */
+    cost: number | null;
+  }[];
+}
+
 /**
  * One calendar year of dated usage. The total follows each tool's own daily figures where it
  * has them. Models, responses and cost come from logged responses, so they can fall short of it.
@@ -122,8 +137,8 @@ export interface TokenMetrics {
   unattributed: number;
   models: ModelUsage[];
   tools: TokenToolRow[];
-  /** Tokens per machine, for its owner. Never rendered publicly. */
-  machines: { id: string; total: number; last7: number; last30: number }[];
+  /** Tokens per machine, for its owner, with each month's dated tokens. Never rendered publicly. */
+  machines: { id: string; total: number; last7: number; last30: number; monthly: { month: string; total: number }[] }[];
   /** Account totals exceeding attributable device usage, reconciled separately for each provider. */
   unassigned: { total: number; last7: number; last30: number };
   /** Trailing 60 days, oldest first. */
@@ -139,6 +154,11 @@ export interface TokenMetrics {
   /** Calendar years with dated usage, newest first. */
   years: TokenYear[];
   monthly: { month: string; total: number; byTool: Record<string, number> }[];
+  /**
+   * Logged responses month by month, oldest first. Only logs name a model, so a month's models
+   * can cover less than its total.
+   */
+  logged: LoggedMonth[];
   /** Lifetime tokens from before a tool's daily records begin. */
   undated: number;
   last30: { total: number; fresh: number; perCommit: number | null };

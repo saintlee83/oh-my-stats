@@ -93,6 +93,9 @@ export function percent(fraction: number, digits = 1): string {
   return `${(fraction * 100).toFixed(digits)}%`;
 }
 
+/** A share so small that its figure would read as nothing says so instead. */
+export const shareOf = (share: number) => (share > 0 && share < 0.001 ? '<0.1%' : percent(share));
+
 /** 0.4 -> 24m, 5 -> 5h, 49 -> 2d */
 export function hours(value: number | null): string {
   if (value === null) return 'n/a';

@@ -10,7 +10,8 @@ import { dayData, tokenMix, usageCalendar, usagePeriods, type DayData } from '..
 import { modelNote } from '../src/web/activity.tsx';
 import { DayTip, indexDays, sentence, tipPlace } from '../src/web/days.tsx';
 import { segments } from '../src/web/pages/workspace.tsx';
-import { api, app, MACHINE_A, mark, octo, ORIGIN, SECRET_NAME, signIn, upload, webLogin, webPost } from './harness.ts';
+import { MachineMonths } from '../src/web/trends.tsx';
+import { api, app, MACHINE_A, MACHINE_B, mark, octo, ORIGIN, SECRET_NAME, signIn, upload, webLogin, webPost } from './harness.ts';
 
 const TZ = 'Asia/Seoul';
 
@@ -652,4 +653,49 @@ test('the public page shows nothing private, and a private profile shows none of
   const hidden = await context.call('/u/octo');
   assert.equal(hidden.status, 404);
   assert.doesNotMatch(await hidden.text(), /Usage by period|AI usage calendar|Token mix|class="weeks"|By model/);
+});
+
+test('trend panels chart logged responses by month, cost at list price, cache reads, tokens per response and weekdays', async () => {
+  const { profile, dashboard } = await pages({ days: {
+    // A Monday in October, then a Wednesday in November. Only claude-opus-5-5 has a price.
+    '2026-10-05': { 'claude/claude-opus-5-5': [100, 50, 800, 50, 2] },
+    '2026-11-04': { 'claude/claude-opus-5-5': [100, 0, 300, 0, 1], 'codex/gpt': [600, 0, 0, 0, 3] },
+  } });
+  // What a screen reader reads in place of a chart: each bar as a sentence.
+  const said = (page: string, heading: string) => {
+    const start = page.indexOf(`<h2>${heading}</h2>`);
+    assert.notEqual(start, -1, heading);
+    const list = page.slice(page.indexOf('<ul class="sr">', start));
+    return [...list.slice(0, list.indexOf('</ul>')).matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1]);
+  };
+  for (const page of [profile, dashboard]) {
+    assert.deepEqual(said(page, 'Models by month'), [
+      'Oct 2026: 1k tokens with a model named. claude-opus-5-5 100.0%.',
+      'Nov 2026: 1k tokens with a model named. claude-opus-5-5 40.0%, gpt 60.0%.',
+    ]);
+    assert.deepEqual(said(page, 'Cost by month'), ['Oct 2026: $1k at list price. claude-opus-5-5 $1k.', 'Nov 2026: $400 at list price. claude-opus-5-5 $400.']);
+    assert.deepEqual(said(page, 'Cache reads by month'), [
+      'Oct 2026: 84.2% of 950 input tokens read from cache.',
+      'Nov 2026: 30.0% of 1k input tokens read from cache.',
+    ]);
+    assert.deepEqual(said(page, 'Tokens by day of the week').filter((line) => !line.includes(' 0 tokens')), [
+      'Mon: 1k tokens, 50.0% of dated tokens, on 1 active day.',
+      'Wed: 1k tokens, 50.0% of dated tokens, on 1 active day.',
+    ]);
+    // Over three responses each: 1,400 tokens for claude-opus-5-5, 600 for gpt.
+    assert.match(page, /<td><i style="background:var\(--s1\)"><\/i>claude-opus-5-5<\/td><td class="meter" aria-hidden="true"><span style="--share:100.0%;background:var\(--s1\)"><\/span><\/td><td class="num" title="467 tokens per response, over 3 responses">467<\/td>/);
+    assert.match(page, /<\/i>gpt<\/td><td class="meter" aria-hidden="true"><span style="--share:42.9%;background:var\(--s2\)"><\/span><\/td><td class="num" title="200 tokens per response, over 3 responses">200<\/td>/);
+  }
+  // Machines are named for their owner only.
+  assert.deepEqual(said(dashboard, 'Machines by month'), [`Oct 2026: 1k tokens. ${SECRET_NAME} 1k.`, `Nov 2026: 1k tokens. ${SECRET_NAME} 1k.`]);
+  assert.doesNotMatch(profile, /Machines by month/);
+});
+
+test('machines that share a name keep a color and a key of their own', () => {
+  const machine = (id: string): MachineUsage => ({ id, days: { '2026-11-04': { 'claude/m': [100, 0, 0, 0, 1] } } });
+  const tokens = computeTokens([machine(MACHINE_A), machine(MACHINE_B)], {}, TZ, new Date('2026-11-08T00:00:00Z'), null);
+  assert.ok(tokens);
+  const html = renderToStaticMarkup(createElement(MachineMonths, { tokens, names: new Map([[MACHINE_A, 'MacBook'], [MACHINE_B, 'MacBook']]) }));
+  const keys = html.slice(html.indexOf('<div class="plot-keys"'));
+  assert.equal(count(keys, /<li><i style="background:var\(--s[12]\)"><\/i>MacBook<\/li>/g), 2, 'one entry for each color');
 });
