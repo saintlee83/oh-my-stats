@@ -447,7 +447,10 @@ test('names without a color of their own are shown together, as one gray part', 
   const [lifetime] = panesOf(periodsOf(profile));
   assert.match(lifetime, /<td><i style="background:var\(--s8\)"><\/i>model-7<\/td>/);
   assert.match(lifetime, /<td><i style="background:var\(--s0\)"><\/i>2 other models<\/td><td class="num" title="183 tokens">183<\/td>/);
-  assert.doesNotMatch(lifetime, /model-8|model-9/);
+  // The two the gray row adds up are each listed below it, so every model used can be read.
+  const more = lifetime.slice(lifetime.indexOf('<details class="more-shares">'));
+  assert.match(more, /^<details class="more-shares"><summary>Show the 2 other models<\/summary><table class="shares">/);
+  assert.match(more, /<td><i style="background:var\(--s0\)"><\/i>model-8<\/td><td class="num" title="92 tokens">92<\/td>.*<td><i style="background:var\(--s0\)"><\/i>model-9<\/td><td class="num" title="91 tokens">91<\/td>/);
   assert.equal(count(lifetime.slice(lifetime.indexOf('<h3>By model</h3>')), /<span style="flex-grow:/g), 9, 'eight colors and one gray part');
 });
 
@@ -462,7 +465,7 @@ test('a period names its largest models even when they have no color, as a model
   const models = (pane: string) => [...pane.slice(pane.indexOf('<h3>By model</h3>')).matchAll(/<td><i style="background:var\(--s(\d)\)"><\/i>([^<]+)<\/td><td class="num" title="[^"]+">([^<]+)<\/td>/g)].map(([, slot, name, tokens]) => [slot, name, tokens].join(' '));
   assert.deepEqual(models(last7), ['0 brand-new 600', '0 second-new 300', '1 old-7 100'], 'named, in gray, ahead of a model that has a color');
   // Lifetime has ten names: the eight with colors, and the two without, which are added up.
-  assert.deepEqual(models(lifetime).slice(-3), ['7 old-5 995', '8 old-6 994', '0 2 other models 900']);
+  assert.deepEqual(models(lifetime).slice(-5), ['7 old-5 995', '8 old-6 994', '0 2 other models 900', '0 brand-new 600', '0 second-new 300']);
 });
 
 test('a period whose logs name more tokens than it counted says why', () => {

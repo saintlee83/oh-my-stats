@@ -356,6 +356,7 @@ const SOURCE = `
   .shares td i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 3px; }
   .shares td.num { color: var(--muted); }
   .shares td.num strong { font-weight: 600; color: var(--ink); }
+  .more-shares summary { cursor: pointer; width: fit-content; padding: 6px 0; font-size: 13px; font-weight: 600; color: var(--ink2); }
   @media (max-width: 760px) { .breakdowns { grid-template-columns: minmax(0, 1fr); } }
   /* Two tiles to a row once four are too narrow for a date, and one where two are. */
   @media (max-width: 760px) { .figures { grid-template-columns: repeat(auto-fit, minmax(max(140px, calc(50% - 6px)), 1fr)); } }
