@@ -90,18 +90,19 @@ interface ShareRow {
 /**
  * Most used first: each name with a color of its own, and the period's largest few whatever
  * their color, since a color goes by lifetime use and a model that is new can lead a week
- * without one. Every other name is added up in one gray row.
+ * without one. Every other name is added up in one gray row, and listed in `others`.
  */
-function shareRows(rows: Share[], series: Series[], kind: 'providers' | 'models'): ShareRow[] {
+function shareRows(rows: Share[], series: Series[], kind: 'providers' | 'models'): { parts: ShareRow[]; others: ShareRow[] } {
   const known = new Map(series.map((item) => [item.key, item]));
   const row = ({ key, tokens, share }: Share): ShareRow =>
     ({ key, label: known.get(key)?.label ?? key, slot: known.get(key)?.slot ?? 0, tokens, share, icon: kind === 'providers' ? key : undefined });
   const named = rows.filter(({ key }, index) => index < DAY_MODELS || known.get(key)?.slot);
   const others = rows.filter((item) => !named.includes(item));
   // One name left over keeps its row: adding it up would only hide it.
-  if (others.length < 2) return rows.map(row);
+  if (others.length < 2) return { parts: rows.map(row), others: [] };
   const sum = (pick: (item: Share) => number) => others.reduce((total, item) => total + pick(item), 0);
-  return [...named.map(row), { key: '', label: `${commas(others.length)} other ${kind}`, slot: 0, tokens: sum((item) => item.tokens), share: sum((item) => item.share) }];
+  const rest = { key: '', label: `${commas(others.length)} other ${kind}`, slot: 0, tokens: sum((item) => item.tokens), share: sum((item) => item.share) };
+  return { parts: [...named.map(row), rest], others: others.map(row) };
 }
 
 /**
@@ -118,7 +119,15 @@ export function ShareBreakdown({ title, kind, rows, series, note, empty }: {
   note?: string | null;
   empty: string;
 }) {
-  const parts = shareRows(rows, series, kind);
+  const { parts, others } = shareRows(rows, series, kind);
+  const line = (part: ShareRow) => (
+    <tr key={part.key}>
+      <td><i style={seriesColor(part.slot)}></i>{part.icon ? <ProviderLabel id={part.icon} /> : part.label}</td>
+      <td className="num" title={`${commas(part.tokens)} tokens`}>{compact(part.tokens)}</td>
+      <td className="num"><strong>{shareOf(part.share)}</strong></td>
+    </tr>
+  );
+  const head = <thead className="sr"><tr><th>{kind === 'providers' ? 'Provider' : 'Model'}</th><th>Tokens</th><th>Share</th></tr></thead>;
   return (
     <div className="breakdown">
       {title ? <h3>{title}</h3> : null}
@@ -129,18 +138,14 @@ export function ShareBreakdown({ title, kind, rows, series, note, empty }: {
               <span key={part.key} style={{ flexGrow: (part.share * 100).toFixed(2), ...seriesColor(part.slot) }} title={`${part.label} · ${shareOf(part.share)} · ${commas(part.tokens)} tokens`}></span>
             ))}
           </div>
-          <table className="shares">
-            <thead className="sr"><tr><th>{kind === 'providers' ? 'Provider' : 'Model'}</th><th>Tokens</th><th>Share</th></tr></thead>
-            <tbody>
-              {parts.map((part) => (
-                <tr key={part.key}>
-                  <td><i style={seriesColor(part.slot)}></i>{part.icon ? <ProviderLabel id={part.icon} /> : part.label}</td>
-                  <td className="num" title={`${commas(part.tokens)} tokens`}>{compact(part.tokens)}</td>
-                  <td className="num"><strong>{shareOf(part.share)}</strong></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <table className="shares">{head}<tbody>{parts.map(line)}</tbody></table>
+          {/* The names the gray row adds up, one by one, so every model used can be read. */}
+          {others.length ? (
+            <details className="more-shares">
+              <summary>{`Show the ${commas(others.length)} other ${kind}`}</summary>
+              <table className="shares">{head}<tbody>{others.map(line)}</tbody></table>
+            </details>
+          ) : null}
         </>
       ) : (
         <p className="muted">{empty}</p>
