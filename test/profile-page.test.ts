@@ -10,7 +10,8 @@ import { dayData, tokenMix, usageCalendar, usagePeriods, type DayData } from '..
 import { modelNote } from '../src/web/activity.tsx';
 import { DayTip, indexDays, sentence, tipPlace } from '../src/web/days.tsx';
 import { segments } from '../src/web/pages/workspace.tsx';
-import { api, app, MACHINE_A, mark, octo, ORIGIN, SECRET_NAME, signIn, upload, webLogin, webPost } from './harness.ts';
+import { MachineMonths } from '../src/web/trends.tsx';
+import { api, app, MACHINE_A, MACHINE_B, mark, octo, ORIGIN, SECRET_NAME, signIn, upload, webLogin, webPost } from './harness.ts';
 
 const TZ = 'Asia/Seoul';
 
@@ -685,4 +686,13 @@ test('trend panels chart logged responses by month, cost at list price, cache re
   // Machines are named for their owner only.
   assert.deepEqual(said(dashboard, 'Machines by month'), [`Oct 2026: 1k tokens. ${SECRET_NAME} 1k.`, `Nov 2026: 1k tokens. ${SECRET_NAME} 1k.`]);
   assert.doesNotMatch(profile, /Machines by month/);
+});
+
+test('machines that share a name keep a color and a key of their own', () => {
+  const machine = (id: string): MachineUsage => ({ id, days: { '2026-11-04': { 'claude/m': [100, 0, 0, 0, 1] } } });
+  const tokens = computeTokens([machine(MACHINE_A), machine(MACHINE_B)], {}, TZ, new Date('2026-11-08T00:00:00Z'), null);
+  assert.ok(tokens);
+  const html = renderToStaticMarkup(createElement(MachineMonths, { tokens, names: new Map([[MACHINE_A, 'MacBook'], [MACHINE_B, 'MacBook']]) }));
+  const keys = html.slice(html.indexOf('<div class="plot-keys"'));
+  assert.equal(count(keys, /<li><i style="background:var\(--s[12]\)"><\/i>MacBook<\/li>/g), 2, 'one entry for each color');
 });

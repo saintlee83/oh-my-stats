@@ -9,7 +9,10 @@ import { lastMonths, MONTHS, WEEKDAYS } from '../shared/time.ts';
  * them: a bar's figures are its tooltip, and a screen reader reads them from a list instead.
  */
 
-/** One part of a bar. `place` keeps a name at the same height in every bar, and orders the key. */
+/**
+ * One part of a bar. `place` keeps a name at the same height in every bar, and orders the key.
+ * It also tells parts apart, since two machines can share a name.
+ */
 interface Part {
   name: string;
   /** A CSS color. */
@@ -38,8 +41,8 @@ const tokensOf = (row: LoggedMonth['models'][number]) => row.input + row.output 
 
 /** Bars on one scale, each split from the baseline up, with a key when there is more than one name. */
 function Columns({ columns, max, scale }: { columns: Column[]; max: number; scale: (value: number) => string }) {
-  const keys = new Map<string, Part>();
-  for (const { parts } of columns) for (const part of parts) if (!keys.has(part.name)) keys.set(part.name, part);
+  const keys = new Map<number, Part>();
+  for (const { parts } of columns) for (const part of parts) if (!keys.has(part.place)) keys.set(part.place, part);
   return (
     <>
       <div className="plot-area" aria-hidden="true">
@@ -52,7 +55,7 @@ function Columns({ columns, max, scale }: { columns: Column[]; max: number; scal
                 <span key={label} className="plot-slot" title={detail}>
                   {whole > 0 ? (
                     <i className="plot-bar" style={{ height: `${Math.min(100, (100 * whole) / max).toFixed(2)}%` }}>
-                      {parts.map((part) => <b key={part.name} style={{ flexGrow: ((100 * part.value) / whole).toFixed(2), background: part.color }}></b>)}
+                      {parts.map((part) => <b key={part.place} style={{ flexGrow: ((100 * part.value) / whole).toFixed(2), background: part.color }}></b>)}
                     </i>
                   ) : null}
                 </span>
@@ -64,7 +67,7 @@ function Columns({ columns, max, scale }: { columns: Column[]; max: number; scal
       <div className="plot-labels" aria-hidden="true">{columns.map(({ label }) => <span key={label}>{label}</span>)}</div>
       {keys.size > 1 ? (
         <div className="plot-keys" aria-hidden="true">
-          <ul>{[...keys.values()].sort((a, b) => a.place - b.place).map(({ name, color }) => <li key={name}><i style={{ background: color }}></i>{name}</li>)}</ul>
+          <ul>{[...keys.values()].sort((a, b) => a.place - b.place).map(({ name, color, place }) => <li key={place}><i style={{ background: color }}></i>{name}</li>)}</ul>
         </div>
       ) : null}
       <ul className="sr">{columns.map(({ label, detail }) => <li key={label}>{detail}</li>)}</ul>
