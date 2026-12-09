@@ -10,6 +10,7 @@ import { SITE, type Part } from '../../server/pages.ts';
 import { activityIcons, ActivityPanels, EmbedCode, modelNote, ProviderActivity, ShareBreakdown } from '../activity.tsx';
 import { GitHubSetup, InstallCommands } from '../common.tsx';
 import { HeatSummary } from '../days.tsx';
+import { MachineMonths } from '../trends.tsx';
 import { Layout } from '../layout.tsx';
 import type { PageModule } from '../page.ts';
 import { ActivityChart, WorkspaceSections } from './workspace.tsx';
@@ -221,28 +222,31 @@ function DashboardView({ user, machines, metrics, parts, origin, manual }: Dashb
   );
 
   const machinesPanel = machines.length ? (
-    <div className="panel">
-      <h2>Machines</h2>
-      <div className="table">
-        <table>
-          <thead><tr><th>Name</th><th>Platform</th><th className="num">Tokens · last 7d</th><th className="num">Tokens · last 30d</th><th className="num">Lifetime tokens</th><th>Last sync</th><th></th></tr></thead>
-          <tbody>
-            <MachineRows machines={machines} tokens={tokens} />
-            {unassigned ? (
-              <tr>
-                <td colSpan={2}>No matching device</td>
-                <td className="num">{commas(unassigned.last7)}</td>
-                <td className="num">{commas(unassigned.last30)}</td>
-                <td className="num">{commas(unassigned.total)}</td>
-                <td colSpan={2}></td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
+    <>
+      <div className="panel">
+        <h2>Machines</h2>
+        <div className="table">
+          <table>
+            <thead><tr><th>Name</th><th>Platform</th><th className="num">Tokens · last 7d</th><th className="num">Tokens · last 30d</th><th className="num">Lifetime tokens</th><th>Last sync</th><th></th></tr></thead>
+            <tbody>
+              <MachineRows machines={machines} tokens={tokens} />
+              {unassigned ? (
+                <tr>
+                  <td colSpan={2}>No matching device</td>
+                  <td className="num">{commas(unassigned.last7)}</td>
+                  <td className="num">{commas(unassigned.last30)}</td>
+                  <td className="num">{commas(unassigned.total)}</td>
+                  <td colSpan={2}></td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted">Machines upload once a day, so numbers can be up to a day behind. Run <code>oms sync</code> on a machine to update it now. For providers with an account-wide total, device attribution uses local logs. Account usage with no matching machine record appears only in the account total. Removing a machine deletes its data and signs it out.</p>
+        {githubSetup}
       </div>
-      <p className="muted">Machines upload once a day, so numbers can be up to a day behind. Run <code>oms sync</code> on a machine to update it now. For providers with an account-wide total, device attribution uses local logs. Account usage with no matching machine record appears only in the account total. Removing a machine deletes its data and signs it out.</p>
-      {githubSetup}
-    </div>
+      {tokens ? <MachineMonths tokens={tokens} names={new Map(machines.map((machine) => [machine.id, machine.name]))} /> : null}
+    </>
   ) : (
     <div className="panel"><h2>Machines</h2><p>No machines connected yet.</p><a href="#connect">Connect your first machine</a></div>
   );

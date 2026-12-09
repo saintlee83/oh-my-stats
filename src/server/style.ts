@@ -372,7 +372,7 @@ const SOURCE = `
   .trend-range { margin: 4px 0 20px; font-size: 12px; color: var(--muted); }
   .trend-range strong { color: var(--ink2); font-weight: 650; }
   .plot-area { display: grid; grid-template-columns: 38px minmax(0, 1fr); }
-  .plot-scale, .plot-dates, .plot-detail { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
+  .plot-scale, .plot-dates, .plot-labels, .plot-detail { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
   .plot-scale { display: flex; flex-direction: column; justify-content: space-between; }
   .plot { position: relative; height: 168px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line); background: linear-gradient(to bottom, transparent calc(50% - .5px), var(--line-soft) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)); }
   .plot-slots, .plot input { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -389,6 +389,11 @@ const SOURCE = `
   .plot input { margin: 0; opacity: 0; cursor: crosshair; }
   .plot:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
   .plot-dates { display: flex; justify-content: space-between; margin: 7px 0 0 38px; }
+  /* A label under each bar, where the daily chart names only its ends. */
+  .plot-labels { display: flex; margin: 7px 0 0 38px; }
+  .plot-labels span { flex: 1 1 0; min-width: 0; overflow: hidden; text-align: center; }
+  .trends .plot { height: 140px; }
+  .per-response td.meter { width: 40%; min-width: 120px; }
   .plot-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-height: 27px; margin: 14px 0 0 38px; }
   .plot-keys ul { display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--ink2); }
   .plot-keys li { min-width: 0; overflow-wrap: anywhere; }
@@ -404,6 +409,8 @@ const SOURCE = `
   @media (max-width: 600px) {
     .trend-card { padding: 17px 16px; }
     .plot { height: 132px; }
+    /* Twelve months are too many names for a phone: every other one is enough. */
+    .plot-labels span:nth-child(even) { visibility: hidden; }
   }
 
   /* Groups */

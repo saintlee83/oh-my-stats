@@ -1,4 +1,4 @@
-import type { ModelUsage, TokenMetrics, TokenToolRow, TokenYear } from './metrics.ts';
+import type { LoggedMonth, ModelUsage, TokenMetrics, TokenToolRow, TokenYear } from './metrics.ts';
 import { costOf, findPrice } from './pricing.ts';
 import { lastDays, nextDay, zoned } from './time.ts';
 import type { MachineUsage, PriceTable, TokenBreakdown, ToolTotals } from './types.ts';
@@ -135,6 +135,8 @@ export function computeTokens(
     dayModels.set(date, models);
   };
   const modelsOn = (date: string) => Object.fromEntries(dayModels.get(date) ?? []);
+  // Each month's logged responses, by model: tokens by kind, then responses.
+  const loggedMonths = new Map<string, Map<string, [number, number, number, number, number]>>();
   const perMachine: TokenMetrics['machines'] = [];
   const toolKnownPerMachine = new Map<string, number>(); // machine-scope totals, summed
   const accountNewer = new Map<string, number>();
@@ -156,9 +158,11 @@ export function computeTokens(
 
   for (const machine of machines) {
     const summary = { id: machine.id, total: 0, last7: 0, last30: 0 };
+    const machineMonths = new Map<string, number>();
     const addMachineDay = (date: string, value: number) => {
       if (window7.has(date)) summary.last7 += value;
       if (window30.has(date)) summary.last30 += value;
+      machineMonths.set(date.slice(0, 7), (machineMonths.get(date.slice(0, 7)) ?? 0) + value);
     };
     const logged = new Map<string, LoggedModel>();
     const logDays = new Map<string, Record<string, number>>();
@@ -178,6 +182,11 @@ export function computeTokens(
         day[tool] = (day[tool] ?? 0) + sum;
         logDays.set(date, day);
         if (sum > 0) addDayModel(date, model, sum);
+        const month = loggedMonths.get(date.slice(0, 7)) ?? new Map();
+        loggedMonths.set(date.slice(0, 7), month);
+        const counts = month.get(model) ?? [0, 0, 0, 0, 0];
+        for (let index = 0; index < 5; index++) counts[index] += tuple[index];
+        month.set(model, counts);
         if (window30.has(date)) {
           last30Fresh += tuple[0] + tuple[1] + tuple[3];
           const usage = responseUsage.get(tool) ?? { responses: 0, tokens: 0 };
@@ -251,7 +260,7 @@ export function computeTokens(
         addMachineDay(date, value);
       }
     }
-    perMachine.push(summary);
+    perMachine.push({ ...summary, monthly: [...machineMonths].sort((a, b) => a[0].localeCompare(b[0])).map(([month, total]) => ({ month, total })) });
   }
   for (const [tool, figure] of accounts) {
     for (const [date, value] of Object.entries(figure.daily ?? {})) addDay(date, tool, value);
@@ -263,6 +272,16 @@ export function computeTokens(
       return { ...row, cost: price ? costOf(price, row) : null };
     })
     .sort((a, b) => b.total - a.total);
+
+  const logged: LoggedMonth[] = [...loggedMonths].sort((a, b) => a[0].localeCompare(b[0])).map(([month, models]) => ({
+    month,
+    models: [...models]
+      .map(([model, [input, output, cacheRead, cacheWrite, responses]]) => {
+        const price = findPrice(prices, model);
+        return { model, input, output, cacheRead, cacheWrite, responses, cost: price ? costOf(price, { input, output, cacheRead, cacheWrite }) : null };
+      })
+      .sort((a, b) => b.input + b.output + b.cacheRead + b.cacheWrite - (a.input + a.output + a.cacheRead + a.cacheWrite) || a.model.localeCompare(b.model)),
+  }));
 
   const unassigned = { total: 0, last7: 0, last30: 0 };
   const toolRows: TokenToolRow[] = [...toolNames]
@@ -356,6 +375,7 @@ export function computeTokens(
     modelOnly,
     years: yearsOf(dated, machines, prices),
     monthly: [...monthly.values()].sort((a, b) => a.month.localeCompare(b.month)),
+    logged,
     undated: toolRows.reduce((total, row) => total + Math.max(0, row.total - (datedByTool[row.tool] ?? 0)), 0),
     last30: {
       total: [...window30].reduce((total, date) => total + dayTotal(date), 0),
