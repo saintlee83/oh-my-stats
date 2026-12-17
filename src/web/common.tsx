@@ -48,6 +48,18 @@ export function GitHubMark() {
   return <svg viewBox="0 0 16 16" aria-hidden="true" dangerouslySetInnerHTML={{ __html: GITHUB_PATHS }} />;
 }
 
+/** Ohmi greets visitors above the report and smiles in the sample profile. */
+export function Ohmi({ avatar = false }: { avatar?: boolean }) {
+  const head = '/ohmi/ohmi-modern-head.svg';
+  if (avatar) return <img className="ohmi-avatar" src={`${head}#done`} width={64} height={64} alt="" />;
+  return (
+    <div className="ohmi-greeting">
+      <span>Hi, I’m <strong>Ohmi!</strong></span>
+      <img src={head} width={60} height={60} alt="" />
+    </div>
+  );
+}
+
 /**
  * A number in a table: the short figure to scan, and the exact one beneath it when they differ.
  * A phone has room for one column of numbers, so `narrow` is what it shows beneath instead:

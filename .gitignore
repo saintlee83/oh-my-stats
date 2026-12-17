@@ -7,3 +7,4 @@ dist/
 .vinext/
 next-env.d.ts
 .next/
+/promo/

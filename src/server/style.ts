@@ -150,6 +150,7 @@ const SOURCE = `
   .filters [aria-current=page] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
   .profile { display: flex; align-items: center; gap: 16px; margin: 28px 0 20px; }
   .profile > img { width: 64px; height: 64px; border-radius: 50%; border: 1px solid var(--line); background: var(--raised); }
+  .profile > .ohmi-avatar { border: 0; border-radius: 0; background: none; }
   .profile > div { min-width: 0; }
   .profile > .actions { flex: none; margin-left: auto; }
   .profile h1 { margin: 0; font-size: 26px; overflow-wrap: anywhere; }
@@ -268,7 +269,7 @@ const SOURCE = `
   .hero .button.lg { min-width: min(160px, 44%); }
   .hero h1 span { color: var(--accent); }
   /* The preview follows the same edges as setup and the navigation. */
-  .report-peek { --inset: clamp(20px, 3vw, 32px); margin-top: clamp(32px, 5vh, 52px); padding: 22px var(--inset) 24px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); }
+  .report-peek { --inset: clamp(20px, 3vw, 32px); position: relative; margin-top: clamp(32px, 5vh, 52px); padding: 22px var(--inset) 24px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); }
   .report-peek header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--line-soft); padding-bottom: 14px; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
   .report-peek header a { font-size: 13px; }
   .peek-grid { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: var(--inset); margin-top: 22px; }
@@ -301,6 +302,34 @@ const SOURCE = `
     .hero .button.lg { padding-inline: 14px; font-size: 15px; }
   }
   .hero .muted { margin: 0; }
+
+  /* The top of the report clips the entrance, so Ohmi never covers the report link. */
+  .ohmi-greeting { position: absolute; right: 16px; bottom: 100%; display: flex; align-items: center; gap: 12px; pointer-events: none; clip-path: inset(-20% -10% 0); }
+  .ohmi-greeting img { display: block; height: auto; rotate: 5deg; transform-origin: 50% 94%; }
+  .ohmi-greeting span { position: relative; margin-top: 10px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--ink2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .ohmi-greeting strong { color: var(--accent); }
+  .ohmi-greeting span::after { content: ""; position: absolute; right: -5px; top: calc(50% - 5px); width: 9px; height: 9px; background: inherit; border: solid var(--line); border-width: 1px 1px 0 0; rotate: 45deg; }
+  @media (min-width: 920px) {
+    .ohmi-greeting { right: var(--inset); gap: 16px; }
+    .ohmi-greeting img { width: clamp(80px, 8vw, 104px); }
+    .ohmi-greeting span { padding: 6px 13px; font-size: 14px; }
+  }
+  @media (width < 920px) { .report-peek { margin-top: 72px; } }
+  @media (prefers-reduced-motion: no-preference) {
+    .ohmi-greeting img { animation: ohmi-arrive .85s ease-out both; }
+    .ohmi-greeting span { animation: ohmi-hello .35s .45s ease-out both; }
+  }
+  @keyframes ohmi-arrive {
+    from { transform: translateY(105%) rotate(-12deg); }
+    55% { transform: translateY(-4%) rotate(-7deg); }
+    78% { transform: rotate(3deg); }
+    to { transform: none; }
+  }
+  @keyframes ohmi-hello {
+    from { opacity: 0; transform: translateX(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
   .section { padding-top: 64px; }
   .section-head { margin: 0 0 24px; }
   .section-head h2 { margin: 0 0 6px; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
