@@ -89,6 +89,9 @@ const CAMEL: [&str; 4] = [
 ];
 
 pub fn line(reader: Reader, line: &str, path: &Path, offset: u64) -> Option<UsageEvent> {
+    if reader == Reader::Antigravity {
+        return antigravity(line, path);
+    }
     if reader == Reader::OpenClaw {
         return openclaw(line, None);
     }
@@ -182,6 +185,43 @@ pub fn line(reader: Reader, line: &str, path: &Path, offset: u64) -> Option<Usag
         }
         _ => None,
     }
+}
+
+/// Read only the step metadata. The transcript also holds prompts, thoughts and tool results.
+fn antigravity(line: &str, path: &Path) -> Option<UsageEvent> {
+    #[derive(Deserialize)]
+    struct Step<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        source: &'a str,
+        status: &'a str,
+        step_index: u64,
+        created_at: String,
+        #[serde(default)]
+        model: Value,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: Option<u64>,
+        cache_write_tokens: Option<u64>,
+    }
+
+    let step: Step = serde_json::from_str(line).ok()?;
+    if step.status != "DONE" || !matches!((step.source, step.kind),
+        ("MODEL", "PLANNER_RESPONSE") | ("SYSTEM", "CHECKPOINT")) {
+        return None;
+    }
+    // /rewind can append another step at the same index. Its start time distinguishes
+    // it from the earlier call, even when oms switches between the two transcripts.
+    let conversation = path.ancestors().nth(3)?.file_name()?.to_str()?;
+    let key = format!("{conversation}:{}:{}", step.step_index, step.created_at);
+    // agy already separates cache reads from new input and includes thinking in output.
+    Tokens {
+        input: step.input_tokens,
+        output: step.output_tokens,
+        read: step.cache_read_tokens.unwrap_or(0),
+        write: step.cache_write_tokens.unwrap_or(0),
+    }
+    .event(Reader::Antigravity, key, step.created_at, &step.model)
 }
 
 /// One entry of an OpenClaw transcript. A session's file, its agent's database and the copy

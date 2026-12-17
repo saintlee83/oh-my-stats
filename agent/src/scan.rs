@@ -50,6 +50,7 @@ pub fn default_roots(skip_native_logs: &[String]) -> Result<LogRoots> {
         (Reader::Codex, codex_base.join("sessions")),
         (Reader::Codex, codex_base.join("archived_sessions")),
         (Reader::Gemini, home.join(".gemini/tmp")),
+        (Reader::Antigravity, home.join(".gemini/antigravity-cli/brain")),
         (Reader::Pi, pi.clone()),
         (Reader::Qwen, qwen.join("projects")),
         (Reader::Copilot, setting("COPILOT_HOME", home.join(".copilot")).join("session-state")),
@@ -162,6 +163,29 @@ fn log_file(path: PathBuf, reader: Reader, meta: &fs::Metadata) -> LogFile {
     LogFile { path, reader, identity: file_identity(meta), size: meta.len() as i64, mtime }
 }
 
+// agy writes the same steps to two transcripts and splits copies at arbitrary byte
+// boundaries under chunks/. Prefer the smaller transcript and stay out of artifacts.
+fn antigravity_transcript(session: fs::DirEntry) -> Option<LogFile> {
+    if !session.file_type().ok()?.is_dir() {
+        return None;
+    }
+    let mut dir = session.path();
+    for part in [".system_generated", "logs"] {
+        dir.push(part);
+        if !fs::symlink_metadata(&dir).ok()?.is_dir() {
+            return None;
+        }
+    }
+    fs::read_dir(dir).ok()?.flatten().filter_map(|entry| {
+        let path = entry.path();
+        if !Reader::Antigravity.accepts(&path) {
+            return None;
+        }
+        let meta = entry.metadata().ok()?;
+        (meta.is_file() && meta.len() > 0).then(|| log_file(path, Reader::Antigravity, &meta))
+    }).min_by_key(|file| file.path.ends_with("transcript_full.jsonl"))
+}
+
 pub fn discover(roots: &LogRoots) -> Vec<LogFile> {
     let mut out = Vec::new();
     for (reader, path) in roots {
@@ -178,6 +202,8 @@ pub fn discover(roots: &LogRoots) -> Vec<LogFile> {
                 }
                 out.push(LogFile { path: path.clone(), reader: *reader, identity, size: meta.len() as i64, mtime: stamp(&meta) });
             }
+        } else if *reader == Reader::Antigravity {
+            out.extend(fs::read_dir(path).into_iter().flatten().flatten().filter_map(antigravity_transcript));
         } else if reader.task_log() {
             // A task's folder also holds checkpoints of the workspace, so only its message log is looked at.
             for task in fs::read_dir(path).into_iter().flatten().flatten() {
@@ -307,7 +333,7 @@ fn read_file(store: &mut Store, file: &LogFile, path_hash: &str, tz: Tz, saved: 
         Reader::Claude => events.extend(parse_claude_line(line)),
         Reader::Codex => parse_codex_line(line, &mut cursor.codex, &mut chunk),
         Reader::Gemini => providers::read_gemini_line(line, &mut events),
-        Reader::Pi | Reader::Qwen | Reader::Kimi | Reader::Copilot | Reader::OpenClaw =>
+        Reader::Antigravity | Reader::Pi | Reader::Qwen | Reader::Kimi | Reader::Copilot | Reader::OpenClaw =>
             events.extend(providers::native::line(file.reader, line, &file.path, start as u64 + position)),
         Reader::OhMyPi if providers::native::import_marker(line) => events.clear(),
         Reader::OhMyPi => events.extend(providers::native::line(file.reader, line, &file.path, start as u64 + position)),
