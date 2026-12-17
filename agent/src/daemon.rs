@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::config::{Config, state_dir};
@@ -132,7 +132,8 @@ pub fn run_once_verbose(force_github: bool) -> Result<()> {
     let api = signed_in_api(&config)?;
     let mut store = Store::open(&state_dir()?.join("agent.db"))?;
     let started = now_secs();
-    let (report, outcome) = run_once(&mut store, &config, &api, &default_roots(&config.skip_native_logs)?, true)?;
+    let (report, outcome) = run_once(&mut store, &config, &api, &default_roots(&config.skip_native_logs)?, true)
+        .context("Usage sync failed. Check the error below, then retry with `oms sync`. Accepted batches are kept.")?;
     println!(
         "Read {} of {} log files: {} updated usage records{}.",
         report.read,
@@ -147,8 +148,23 @@ pub fn run_once_verbose(force_github: bool) -> Result<()> {
         if outcome.totals_sent { ", plus lifetime totals" } else { "" },
         now_secs() - started
     );
+    if store.event_count()? == 0 {
+        println!("No logged responses found. Tool totals may still be available. Check your log folders, use a supported tool, then retry `oms sync`.");
+    }
+    println!("Usage sync complete. Open {}/me to check your report.", config.server.as_deref().unwrap_or(""));
     if outcome.collect_github || force_github {
-        github::collect_and_upload(&mut store, &config, &|message: &str| println!("  {message}"))?;
+        println!("GitHub activity sends aggregates and public profile fields. Repository access stays on this machine.");
+        github::collect_and_upload(&mut store, &config, &|message: &str| println!("  {message}"))
+            .context("Usage synced. GitHub activity failed. Check `gh auth status`, then retry `oms sync --github`.")?;
+        if force_github && config.github_activity == Some(false) {
+            // A long first collection may overlap a new sign-in.
+            let mut current = Config::load()?;
+            if current.token == config.token {
+                current.github_activity = Some(true);
+                current.save()?;
+                println!("GitHub activity is enabled for future syncs on this machine.");
+            }
+        }
     }
     Ok(())
 }
@@ -174,6 +190,10 @@ pub fn print_status() -> Result<()> {
     let public = me.get("public").and_then(Value::as_bool).unwrap_or(false);
     let url = me.get("profileUrl").and_then(Value::as_str).unwrap_or("?");
     println!("Profile       {}", if public { format!("public at {url}") } else { "private. Run `oms publish` to share it.".to_string() });
+    if let Some(groups) = me["groups"].as_array() {
+        let names: Vec<&str> = groups.iter().filter_map(Value::as_str).collect();
+        println!("Group sharing {}", if names.is_empty() { "none".into() } else { format!("username and period totals with {}", names.join(", ")) });
+    }
     let volume = |value: Option<f64>| {
         let tokens = value.unwrap_or(0.0);
         for (unit, suffix) in [(1e9, "B"), (1e6, "M"), (1e3, "k")] {
@@ -186,7 +206,19 @@ pub fn print_status() -> Result<()> {
     if let Some(total) = me.pointer("/tokens/total").and_then(Value::as_f64) {
         println!("Tokens        {}", volume(Some(total)));
         if let Some(week) = me.pointer("/tokens/weekly") {
-            let change = week["changePercent"].as_f64().map_or_else(|| "no prior-week usage".into(), |n| format!("{n:+.1}%"));
+            let change = if week["missingHistory"] == true {
+                if week["previous"].as_f64() == Some(0.0) && week["total"].as_f64().unwrap_or_default() > 0.0 {
+                    "New activity · prior history incomplete".into()
+                } else {
+                    "prior history incomplete".into()
+                }
+            } else if let Some(value) = week["changePercent"].as_f64() {
+                format!("{value:+.1}%")
+            } else if week["total"].as_f64().unwrap_or_default() > 0.0 {
+                "New activity".into()
+            } else {
+                "no prior-week usage".into()
+            };
             let days: Vec<f64> = week["days"].as_array().into_iter().flatten().filter_map(|d| d["total"].as_f64()).collect();
             let peak = days.iter().copied().fold(1.0, f64::max);
             let bars = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -207,8 +239,11 @@ pub fn print_status() -> Result<()> {
                 let metric = |key: &str| activity.get(key).and_then(Value::as_u64).unwrap_or(0);
                 let average = activity.get("tokensPerResponse30").and_then(Value::as_f64)
                     .map_or_else(|| "n/a".into(), |n| format!("{n:.0}"));
-                println!("    7d {} tokens (prior 7d {}); 30d: {} active days, {} responses, {} tokens/response",
-                    metric("last7"), metric("previous7"), metric("activeDays30"), metric("responses30"), average);
+                let days = metric("activeDays30");
+                let responses = metric("responses30");
+                println!("    7d {} tokens (prior 7d {}) · 30d {days} active {}, {responses} {}, {} tokens/response",
+                    metric("last7"), metric("previous7"), if days == 1 { "day" } else { "days" },
+                    if responses == 1 { "response" } else { "responses" }, average);
             }
         }
     }
@@ -224,8 +259,11 @@ pub fn print_status() -> Result<()> {
             if id == this { "*" } else { " " },
             machine.get("name").and_then(Value::as_str).unwrap_or("?"),
             period("last7"), period("last30"), period("tokens"),
-            machine.get("lastSeenAt").and_then(Value::as_str).unwrap_or("?").chars().take(16).collect::<String>()
+            machine.get("lastSyncedAt").and_then(Value::as_str).unwrap_or("not recorded")
         );
+        if machine["syncIssue"].is_string() {
+            println!("    Usage sync failed. Check this machine and retry `oms sync`.");
+        }
     }
     if let Some(row) = me.pointer("/tokens/unassigned") {
         let n = |key: &str| row[key].as_u64().unwrap_or_default();

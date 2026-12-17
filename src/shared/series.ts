@@ -9,6 +9,9 @@ import type { TokenMetrics } from './metrics.ts';
  */
 export const SERIES_COLORS = 8;
 
+/** The agent emits this placeholder when a response has counts but no model ID. */
+export const hasModelName = (model: string) => model !== 'unknown';
+
 export interface Series {
   /** A provider's ID, or a model's name. */
   key: string;
@@ -43,7 +46,7 @@ export function modelSeries(models: string[]): Series[] {
 export function modelTotals(tokens: TokenMetrics): [model: string, total: number][] {
   const totals = new Map<string, number>();
   for (const { model, total } of tokens.models) totals.set(model, (totals.get(model) ?? 0) + total);
-  return [...totals].filter(([, total]) => total > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return [...totals].filter(([model, total]) => total > 0 && hasModelName(model)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
 /** The colors of a profile's providers and models, by lifetime use, so they hold whatever period is shown. */

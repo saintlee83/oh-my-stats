@@ -55,7 +55,7 @@ enum Commands {
     },
     /// Read new logs and upload what changed, right now
     Sync {
-        /// Collect GitHub stats now, even if they aren't due
+        /// Collect GitHub stats now and enable them on this machine
         #[arg(long)]
         github: bool,
     },
@@ -70,11 +70,11 @@ enum Commands {
         #[command(subcommand)]
         action: ServiceAction,
     },
-    /// Show your profile to everyone
+    /// Share your profile, usage, GitHub totals, rankings and README images publicly
     Publish,
     /// Make your profile private again
     Unpublish,
-    /// Print exactly what this machine would upload, without sending anything
+    /// Inspect usage totals and metadata without uploading (excludes the separate GitHub snapshot)
     Preview,
     /// Install the newest release in place of this one
     Update {
@@ -101,9 +101,9 @@ fn set_public(public: bool) -> Result<()> {
     let me = api.get("/v1/me")?;
     let url = me.get("profileUrl").and_then(serde_json::Value::as_str).unwrap_or("?");
     if public {
-        println!("Your profile is public: {url}\nAdd it to your GitHub profile README:\n\n  ![Developer stats]({url}/dashboard.svg)");
+        println!("Your profile, totals, models, costs, GitHub activity, rankings and images are public at {url}.\n\n  [![Developer stats]({url}/dashboard.svg)]({url})");
     } else {
-        println!("Your profile is private.");
+        println!("Your profile is private. Group members still see your username and period totals. Cached copies may last five minutes or longer on other sites.");
     }
     Ok(())
 }
@@ -133,7 +133,12 @@ fn main() -> Result<()> {
         Commands::Sync { github } => daemon::run_once_verbose(github),
         Commands::Daemon { interval } => daemon::run(interval.max(10)),
         Commands::Service { action } => match action {
-            ServiceAction::Install => service::install(),
+            ServiceAction::Install => {
+                service::install()?;
+                let minutes = Config::load()?.upload_interval_secs() / 60;
+                println!("Reads logs every 5 minutes. Uploads every {minutes} minutes (daily by default). Run `oms sync` to upload now.");
+                Ok(())
+            }
             ServiceAction::Uninstall => service::uninstall(),
             ServiceAction::Status => service::status(),
         },

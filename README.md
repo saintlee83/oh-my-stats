@@ -5,8 +5,8 @@
 <h1 align="center">oh-my-stats</h1>
 
 <p align="center">
-  The ultimate developer stats platform, at <a href="https://ohmystats.dev">ohmystats.dev</a>.<br>
-  Your AI tokens and GitHub contributions in one place, with private work included.
+  Your AI usage and GitHub activity. One developer profile.<br>
+  <a href="https://ohmystats.dev">ohmystats.dev</a> · <a href="https://ohmystats.dev/demo">Explore a sample report</a>
 </p>
 
 <p align="center">
@@ -40,9 +40,9 @@ Sign in with GitHub, run `oms` on each computer, and see the result on your dash
 - **Multi-machine:** every computer signs in to the same account, and their numbers are combined correctly.
 - **Your tools:** Claude Code, Codex, Gemini CLI and [fourteen more](#automatically-collected-histories) are read on their own, and any other tool can report through a [JSONL file](#add-a-provider-with-jsonl).
 - **Real numbers:** GitHub's contribution API hides private work, so commits are counted by walking each repository instead.
-- **Rankings and groups:** published profiles are [ranked](#token-rankings) by tokens and by estimated cost, tools and models by how many people use them, and a [group](#groups) gives a team or a circle of friends a board of its own.
+- **Rankings and groups:** published profiles are [ranked](#token-rankings) by reported activity and API-equivalent cost, tools and models by how many people use them, and a [group](#groups) gives a team or a circle of friends a board of its own.
 - **Made for a README:** a dashboard image, eleven separate parts, a small card and a badge, in light and dark.
-- **Private by default:** your profile stays hidden until you publish it, and only totals and your public GitHub profile leave your machine.
+- **Private by default:** your public profile starts off. Members of groups you join can see your username and period totals. Your code and prompts stay on your machine.
 
 ## How it works
 
@@ -52,48 +52,67 @@ flowchart LR
     logs["Local AI tool usage logs"] --> oms["oms<br/>Rust, local SQLite"]
     repos["Your GitHub repositories<br/>read with a local token"] --> oms
   end
-  oms -- "totals only" --> server["Server<br/>Cloudflare Workers + D1"]
+  oms -- "usage totals, metadata, optional GitHub aggregates and public profile fields" --> server["Server<br/>Cloudflare Workers + D1"]
   server --> views["Dashboard, profile, rankings,<br/>groups and README images"]
 ```
 
 ## Get started
 
-Install `oms` on macOS or Linux:
+**1. Install** · The [setup page](https://ohmystats.dev/#setup) suggests your operating system. You can switch it manually. Choose one installer.
+
+On macOS or Linux
 
 ```sh
 curl -fsSL https://ohmystats.dev/install.sh | sh
 ```
 
-On Windows, in PowerShell:
+On Windows PowerShell
 
 ```powershell
 irm https://ohmystats.dev/install.ps1 | iex
 ```
 
-The script downloads the [latest release](https://github.com/saintlee83/oh-my-stats/releases/latest), checks it against the release's checksums, and puts `oms` in `~/.local/bin`. On Windows it also adds that folder to your PATH. Then:
+The installer verifies the release checksums and installs in `~/.local/bin`. Follow any PATH instructions it prints, then open a new terminal if necessary.
+
+**2. Connect this machine** · Approve the code in your browser with the GitHub account you use on the website. This signs you in and registers the machine's name, hashed ID, platform and agent version. Repository access is separate.
 
 ```sh
-oms login             # approve a code in your browser
-oms sync              # send your usage now
-oms service install   # keep tracking in the background
-oms publish           # optional: make your profile public
+oms login
 ```
 
-Repeat this on each computer. On Windows, `oms service install` adds `oms` to your startup apps, so it needs no administrator rights.
+**3. Inspect the upload (optional)** · Check your usage totals, machine metadata and timezone before sending the usage request. GitHub activity has a separate upload.
 
-`oms` reads new log lines every 5 minutes and uploads once a day, so your numbers can be up to a day behind. A machine that was asleep or offline catches up when it comes back. Run `oms sync` to update right away, or change `uploadIntervalMinutes`.
+```sh
+oms preview
+```
 
-Every file in a release has build provenance from GitHub Actions. To check a download, run `gh attestation verify <file> --repo saintlee83/oh-my-stats`.
+**4. Sync once** · Send usage now. A new profile stays private.
+
+```sh
+oms sync
+```
+
+Open [your dashboard](https://ohmystats.dev/me) and check the last successful sync. No records yet? Use a supported tool, check its log location and repeat the preview and sync. If an upload fails, check the terminal message and retry `oms sync`. Already accepted batches stay saved. Repeat setup on each computer.
+
+**5. Automate updates (optional)** · Read new logs every five minutes and upload once a day by default. A sleeping machine catches up when it wakes. On Windows this adds a startup app without requiring administrator rights.
+
+```sh
+oms service install
+```
 
 ### Include GitHub activity (optional)
 
-`oms login` is enough to track AI tokens. To include commits, pull requests and reviews, set up GitHub CLI on **one computer**. That computer collects GitHub activity for your whole account. [Install GitHub CLI](https://cli.github.com/)
+**6. Add GitHub activity (optional)** · To include commits, pull requests and reviews, set up GitHub CLI on **one computer**. That computer collects GitHub activity for your whole account. [Install GitHub CLI](https://cli.github.com/)
 
 1. Run `gh auth status`. If you are signed out, run `gh auth login` and choose the same GitHub account you used for `oms login`.
-2. Run `oms sync --github` to collect your GitHub stats now.
+2. Run `oms sync --github` to collect GitHub stats now and enable activity on future syncs after a successful upload.
 3. If the sync reports that your GitHub CLI login is missing `repo` or `read:org`, run `gh auth refresh -s repo,read:org`, approve the request, and repeat the sync. `repo` includes read and write access to public and private repositories you can access. OMS uses it to read activity. `read:org` allows reading organization and team membership. [GitHub's scope reference](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
 
 If you already supply a repository access token through `OMS_GITHUB_TOKEN`, run `oms sync --github` directly. `oms` uses the credential on this computer and uploads aggregated statistics.
+
+The first sync on a new connection uses AI usage only. Existing signed-in machines without a `githubActivity` setting keep their previous schedule. To stop future GitHub collection on a machine, set `githubActivity` to `false`. This leaves previously uploaded GitHub aggregates on the server.
+
+Every release file has build provenance. Check a download with `gh attestation verify <file> --repo saintlee83/oh-my-stats`.
 
 ### Update `oms`
 
@@ -116,7 +135,17 @@ To update a build of your own, pull and run `cargo install` again. `oms update` 
 
 ## Show it on your GitHub profile
 
-Once published, add the dashboard to your GitHub profile README:
+Publishing is separate from setup. In [Settings](https://ohmystats.dev/me#settings), preview the public profile, ranking entry and README images, then choose **Publish profile** if you want to share. The CLI equivalent is `oms publish`.
+
+Open **Cards** at `/u/<login>#embed`. Pick Compact, Standard or Full. Select and reorder components, choose GitHub, Tokyo Night, Dracula, Catppuccin or Nord and preview on light and dark backgrounds. **Copy Markdown** links back to your public profile. You can also copy HTML or download an SVG or PNG. Private previews at [My cards](https://ohmystats.dev/me#embed) support local downloads without publishing.
+
+For example, put a weekly summary above contributions with a linked image.
+
+```markdown
+[![Weekly AI usage and GitHub contributions for octo](https://ohmystats.dev/u/octo/readme.svg?parts=weekly,contributions&theme=nord)](https://ohmystats.dev/u/octo)
+```
+
+The original dashboard URL also works.
 
 ```markdown
 ![Developer stats](https://ohmystats.dev/u/<login>/dashboard.svg)
@@ -144,7 +173,7 @@ Or show only the parts you want, in any order. Each part is its own image, as wi
 | `history` | Every year by month, streaks, and time to merge and review |
 | `year` | One calendar year in review: AI tokens, active days, longest streak, busiest day, responses, API list price, top three models, providers by share, that year's GitHub numbers, and a calendar of every day. It is not part of the dashboard |
 
-Your profile page lists the embed code for every part that has data. A part without data yet shows a short note instead of a broken image.
+The builder lists the parts that have data, plus links to the original images. A part without data yet shows a short note instead of a broken image.
 
 The `profile` part, which also opens the dashboard, comes from your GitHub profile. To change what it says, fill in **Profile header** on your dashboard at [ohmystats.dev/me](https://ohmystats.dev/me): a job title, a company, a status such as *Open to work* or *Hiring*, and more. Any field you leave empty keeps using your GitHub profile, which `oms` reads once a day.
 
@@ -177,7 +206,7 @@ The badge shows one figure. Choose it with `?metric=`:
 | `metric` | Shows |
 |---|---|
 | `tokens` | Lifetime AI tokens. The default |
-| `cost` | What they cost at API list price, a minimum when it starts with `≥` |
+| `cost` | API-equivalent cost, a minimum when it starts with `≥` |
 | `rank` | Your place among published profiles, by lifetime AI tokens |
 | `contributions` | Lifetime contributions |
 | `streak` | Your current contribution streak, in days |
@@ -194,7 +223,7 @@ The other images follow the viewer's light or dark mode. By default they use Git
 ![Developer stats](https://ohmystats.dev/u/<login>/dashboard.svg?theme=tokyo-night)
 ```
 
-The badge is the exception. Its colors are fixed, and read the same on a light page and a dark one.
+Also available are `?theme=dracula`, `?theme=catppuccin` and `?theme=nord`. Custom selections and these three themes render on demand. Private images under `/me/` require the owner’s session.
 
 ## Commands
 
@@ -205,14 +234,14 @@ oms status                Show sign-in, totals and machines
 oms rankings              Show the public, device and provider rankings by lifetime tokens
 oms rankings --days 30    Compare the last 30 reporting dates
 oms sync                  Read new logs and upload what changed, right now
-oms sync --github         Also collect GitHub stats now
+oms sync --github         Collect GitHub activity now and enable future collection on this machine
 oms daemon                Keep tracking in the foreground
 oms service install       Run in the background, starting at login (launchd, systemd or a Windows startup app)
 oms service uninstall     Remove the background service
 oms service status        Show whether the service is running
 oms publish               Show your profile to everyone
 oms unpublish             Make your profile private again
-oms preview               Print exactly what would be uploaded, without sending anything
+oms preview               Inspect the usage payload and metadata without uploading
 oms update                Install the newest release in place of this one
 oms update --check        Only say whether a newer release is available
 ```
@@ -223,20 +252,20 @@ oms update --check        Only say whether a newer release is available
 
 | Uploaded | Stays on your machine |
 |---|---|
-| Tokens per day and model | Prompts, responses and code |
+| Token and response counts per day, tool and model | Prompts, responses and code |
 | Lifetime totals per tool and model | Commit messages and file paths |
-| Aggregated GitHub numbers, such as commits per month and lines per language | Private repository and organization names |
-| This machine's name and platform, shown only to you | The token that reads your repositories |
+| Optional GitHub aggregates including weekly contributions and yearly languages, streaks and commit hours | Private repository and organization names |
+| Machine name, hashed ID, platform and agent version, shown only to you | The token that reads your repositories |
 | Your public GitHub profile: name, bio, company, location and status | |
 | Your timezone, shown on your public dashboard | |
 
-Run `oms preview` to see the next usage request, or an ordered JSON array when catching up takes multiple requests. It uses the same upload planner as `oms sync`. After everything is synced, it shows the heartbeat with empty days and totals. GitHub stats are aggregated on your machine first, so no commit-level data is sent.
+Run `oms preview` to see the next usage request, or an ordered JSON array when catching up takes multiple requests. It uses the same usage upload planner as `oms sync`. The optional GitHub activity snapshot is separate. The server tracks the last successful sync and a short reason for a rejected upload. After everything is synced, it shows the heartbeat with empty days and totals. GitHub stats are aggregated on your machine first, so no commit-level data is sent.
 
 The site's [privacy page](https://ohmystats.dev/privacy) covers the rest: what the server stores, the two cookies it sets, who else is involved, and how to delete your data. Its [terms](https://ohmystats.dev/terms) cover using the hosted service.
 
 **Sign-in:** the server only ever receives a token that proves who you are. It comes from a GitHub App with no permissions, so it can't read your repositories. The server uses it once and doesn't store it, and only accepts tokens issued to its own app. It stores a hash of its own session tokens. `oms` refuses to send a GitHub token with more access than that. A machine's sign-in expires after 180 days without an upload, and signing in again replaces it.
 
-**Publishing:** a private profile looks the same as one that doesn't exist. Publishing shows your totals per model and per day, and lists you in the public rankings. It also lists your profile in the site's `sitemap.xml`, where search engines look for pages. Where a link to your profile is shared, its preview image shows your login, lifetime AI tokens, rank, contributions this year and a calendar of the last 53 weeks of AI usage. Machine names are never public. Public pages are cached for 5 minutes, so after you unpublish, a copy can stay visible for up to that long.
+**Publishing:** a private profile looks the same as one that doesn't exist. Publishing shows daily usage, models, response counts, API-equivalent cost, GitHub aggregates, timezone and your profile header. It enables public rankings and README images. It also lists your profile in the site's `sitemap.xml`, where search engines look for pages. Where a link to your profile is shared, its preview image shows your login, lifetime AI tokens, rank, contributions this year and a calendar of the last 53 weeks of AI usage. Machine names are never public. Public pages are cached for 5 minutes, so after you unpublish, a copy can stay visible for up to that long. External caches and downloaded images can last longer. Unpublishing leaves your username and period totals visible to members of groups you have joined. Review **Group sharing** in Settings.
 
 **Co-authors:** AI assistants are named. Bots are too, except a custom bot in a private repo, because its name can include an organization's. People are named only if they have a GitHub account and co-authored in a public repo, counting those public commits only. Everyone else is an anonymous count. Emails are never uploaded.
 
@@ -262,7 +291,7 @@ A machine's id comes from its hardware, so reinstalling doesn't register it twic
 
 | Board | Address | What it ranks |
 |---|---|---|
-| Profiles | `/rankings` | Published profiles by tokens, or by estimated cost with `?sort=cost`. Add `?provider=codex` to rank by one tool |
+| Profiles | `/rankings` | Published profiles by tokens, or by API-equivalent cost with `?sort=cost`. Add `?provider=codex` to rank by one tool |
 | Providers | `/rankings/providers` | Tools, by how many published profiles used each one |
 | Models | `/rankings/models` | Models, by how many published profiles logged usage of each one |
 | My rankings | `/me/rankings` | Your devices and providers, and your place among published profiles. Only you see it |
@@ -270,13 +299,15 @@ A machine's id comes from its hardware, so reinstalling doesn't register it twic
 
 Every board covers all time, the last 7 or 30 days, this month or last month. The rest of this section says how each one counts.
 
-Open **Rankings** (`/rankings`) to see published profiles by token usage, 100 to a page (`?page=2`). Each row shows the profile's name and login, the short figure, the exact one, and a bar comparing it with the first row on the page. Above the table are the number of ranked profiles and the tokens they used together. Choose a provider to rank by that tool alone, such as `/rankings?provider=codex`. The home page shows the first five profiles and the dashboard of the one ranked first, and a public profile shows its lifetime rank. **My rankings** (`/me/rankings`) shows your devices and providers, including when your profile is private. On a signed-in computer, `oms rankings` shows all three tables.
+Open **Rankings** (`/rankings`) to see published profiles by token usage, 100 to a page (`?page=2`). Each row shows the profile's name and login, the short figure, the exact one, and a bar comparing it with the first row on the page. Above the table are the number of ranked profiles and the tokens they used together. Choose a provider to rank by that tool alone, such as `/rankings?provider=codex`. The homepage highlights a public report with both sources when available, with a labeled sample otherwise. A lone participant is shown without a podium. **My rankings** (`/me/rankings`) shows your devices and providers, including when your profile is private. On a signed-in computer, `oms rankings` shows all three tables.
 
 The website and CLI default to **All time**, using the lifetime token total shown by `oms status`. Choose **Last 7 days** or **Last 30 days** (CLI `--days 7` or `--days 30`) to rank dated usage through today's UTC date. The website also has **This month**, from the first of the month through today, and **Last month**, the whole calendar month before (`?days=month` and `?days=last-month`), both in UTC. API clients can request lifetime totals with `GET /v1/rankings?days=all`. Omitting `days` on the v1 API keeps its seven-day default, and the API takes all time, 7 days and 30 days only.
 
 Rankings include input, output, cache reads and cache writes. Profiles with positive usage qualify, and equal totals share a rank (1, 1, 3). Setting a profile to private removes it from the public rankings immediately. The home page's preview and the rank on profile pages are cached like other public pages, so they can lag by up to five minutes. Account-wide usage counts once in user and provider scores. A device receives credit for usage attributable to that device.
 
-**By estimated cost** (`/rankings?sort=cost`) ranks the same profiles by what their logged responses in the period would cost at public API list prices, and shows the tokens of those responses beside the cost. It is an estimate, not what anyone paid, because subscription plans pay differently. It prices only usage found in logs, so it is lower than the cost on a profile's own page when a tool reports more usage than its logs hold. A model without a list price adds tokens but no cost, a profile with no priced usage is not ranked, and equal costs share a rank.
+**API-equivalent cost** (`/rankings?sort=cost`) ranks the same profiles by what their logged responses in the period would cost at public API list prices, and shows the tokens of those responses beside the cost. The estimate uses current list prices. A ≥ marks incomplete pricing. Each row shows logged tokens as a share of reported tokens and the priced fraction of logs. Subscription bills can differ. It prices only usage found in logs, so it is lower than the cost on a profile's own page when a tool reports more usage than its logs hold. A model without a list price adds tokens but no cost, a profile with no priced usage is not ranked, and equal costs share a rank.
+
+The pilot boards cover **Output tokens** (`?sort=output`), **Active days** (`?sort=active-days`) and **Longest streak** (`?sort=streak`). Output and exact-model filters (`?model=<id>`) use logged data. Each positive reporting date counts once across selected tools. A streak counts consecutive active dates inside the UTC window. Missing days break a streak. Positive scores qualify and ties share a place. These figures describe reported usage and do not measure productivity. On sparse boards, sign in for personal records or start a group and invite others.
 
 Two more boards sit beside the profiles and take the same periods. **Providers** (`/rankings/providers`) ranks the tools `oms` reads on its own by how many published profiles used each one in the period, then by tokens. It shows active profiles, adoption (their share of all ranked profiles), tokens, and the change in active profiles from the period before: as many days, or the whole month before. The change reads `+3`, `−2` or `new`, with a percentage only when the period before had at least 25 active profiles. All time has no change. **Models** (`/rankings/models`) ranks up to 100 models by how many published profiles logged usage of each one. It shows the provider most of a model's tokens came through, active profiles, adoption among the profiles with logged usage, tokens, cost at list prices and the same change. Provider IDs and model names are chosen by whoever uploads them, so a provider ID `oms` does not know is never listed, a model is listed only when it has a public list price, and a dated model name counts as the model it is priced as. Every board counts published profiles only.
 
@@ -295,11 +326,15 @@ An account can own 5 groups and be in 20, and a group holds 200 members. A group
 
 ## Provider activity
 
-On your personal dashboard (`/me`), **Overview** charts daily tokens over the last 7, 30 or 60 days in your profile timezone, each day's bar split by provider or by model, and lists the period's share of tokens by provider and by model. Split by model, a bar keeps a paler part for the tokens no logged response names a model for. Hover or tap the chart to see a day's total, providers and models, or focus it and use the arrow keys. **Activity** holds the calendar and detailed usage tables. **Machines** shows your devices, and **Settings** controls your profile and its visibility.
+The public profile opens with a combined **Overview**. Use **AI Usage**, **GitHub**, **Insights**, **Cards** and **Wrapped** for detail. Links such as `#embed` open the corresponding section. The private dashboard also has **Machines** and **Settings**.
 
-The dashboard and published profiles include an AI usage calendar of the last 53 weeks, which can switch to each calendar year with usage, up to the newest four. Point at a day or tap it to see its exact token total with its providers and models, or focus the calendar and move through the days with the arrow keys. Under the calendar, a published profile with dated usage charts its last 60 days the way **Overview** does, split by provider or by model. **Usage by period** shows tokens, active days, the most used provider and the busiest day for your lifetime, the last 30 and 7 days, this month and last month, and how each period's tokens split by provider and by model. A provider or a model keeps one color in every chart and every period of a page. A profile has eight such colors, and names past the eighth are shown together in gray. A period's table names its largest providers and models, adds up the rest in one gray row, and lists each of them under it, so every model you have used can be read. Only logged responses name a model, so a period's models can cover fewer tokens than its total, and the page says how many. Lifetime includes tokens from before a tool's daily records begin. They have no date, so the calendar and the other periods leave them out. **Token mix** splits tokens into input, output, cache reads and cache writes, and covers only tokens with a known breakdown. The provider share table compares the previous calendar month with the current month to date in the profile timezone. The weekly card also appears in `oms status`. A missing comparison period has no percentage change.
+**Usage by period** updates totals, charts, providers, models, token mix and API-equivalent cost together. Select 7, 30 or 90 days, a trailing year, this month, last month, lifetime or inclusive custom dates. Reporting dates follow the profile timezone. The calendar is an independent 53-week view with up to four calendar years. Use the arrow keys to inspect individual days. Undated tokens count only toward lifetime.
 
-Below **Token mix** and the provider share table, charts of the last 12 months show each month's share of tokens by model, its cost at API list price, and the share of input tokens read from cache, all from logged responses. **Tokens by day of the week** adds up every dated day in the profile timezone, and **Tokens per response** ranks models by their average over every logged response, cache reads included.
+Provider and model shares use all period tokens. **Model unknown** covers the remainder. When logs exceed reported usage on differing dates, model shares use an explicitly labeled log denominator. Non-cache tokens are input plus output. Cache-read share divides reads by all four known counts. Cache hit rate divides reads by input plus cache reads and writes. API-equivalent cost applies current LiteLLM API prices to known amounts. Missing cache rates fall back to the input rate. Unpriced tokens are omitted and partial estimates carry ≥.
+
+**Insights** compares adjacent periods of the same length, sorted by absolute changes in tool and model usage. It shows responses, logged tokens per response, cache trends and, for the owner, device comparisons. A zero baseline shows **New activity**. Incomplete comparisons flag gaps before reporting growth. GitHub activity has its own dated comparison.
+
+**Developer Wrapped** uses dated activity for the selected year. Exclude individual metrics before downloading an SVG or PNG. The public `/u/<login>/wrapped.svg?year=2026&include=tokens,commits,pulls` address renders only the requested fields. Current years show **Year to date** and the cutoff. The peak coding hour is the busiest hour of day by commit count. Older GitHub snapshots lack yearly language, streak and hour breakdowns until the machine sends a new snapshot. Changing an export leaves the source profile unchanged.
 
 Signed-in users can compare lifetime and seven-day public positions on **My rankings**, including ranks below the top 100. Each rank shows the number of public profiles with positive usage in that period. The private device table shows account usage with no matching device for each window.
 
@@ -399,6 +434,7 @@ To update a server, apply any new migrations before deploying: `npx wrangler d1 
 | Key | Default | Meaning |
 |---|---|---|
 | `timezone` | System | IANA zone for days and the rhythm chart |
+| `githubActivity` | Off for new connections | Enable on one machine with `oms sync --github`. Set to false to stop future collection |
 | `uploadIntervalMinutes` | `1440` | How often to upload. Usage is recorded locally all the time. The minimum is 5 |
 | `machineName` | Hostname | The name reported for a new machine. Rename it on your dashboard afterwards |
 | `skipNativeLogs` | `[]` | Provider IDs whose local logs this machine should skip, such as `["pi"]`. Export files and tool-reported lifetime statistics are collected separately. |

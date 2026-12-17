@@ -14,13 +14,13 @@ Thank you for helping. This guide covers how the code is laid out, how to run it
 
 ## What to work on
 
-- **Bugs.** [Open an issue](https://github.com/saintlee83/oh-my-stats/issues) with what you ran, what you expected and what happened. Include `oms --version` and your operating system. When a number is wrong, the output of `oms preview` shows what `oms` counted, and holds only totals. Take out anything you would rather not share.
+- **Bugs.** [Open an issue](https://github.com/saintlee83/oh-my-stats/issues) with what you ran, what you expected and what happened. Include `oms --version` and your operating system. When a number is wrong, the output of `oms preview` shows the next usage upload. Redact machine details, timezone and any other information you want to keep private before sharing it.
 - **A tool that isn't read yet.** `oms` reads seventeen AI tools on its own. Adding one is the most common contribution, and [has its own steps below](#add-an-ai-tool).
 - **Something larger**, such as a new page, a new board or a change to what is uploaded. Open an issue first, so the idea can be discussed before you write it.
 
 A small fix can go straight to a pull request.
 
-Some changes are declined whatever their merit, because the project promises otherwise: anything that sends more than totals off a machine, a script on a page, and a runtime dependency for the server. [Rules the code keeps](#rules-the-code-keeps) has the reasons.
+Some changes are declined whatever their merit, because the project promises otherwise: uploading prompts, code or repository identities, third-party scripts on pages, and additional server runtime dependencies. [Rules the code keeps](#rules-the-code-keeps) has the reasons.
 
 ## How the code is laid out
 
@@ -46,7 +46,9 @@ app/                      The routes vinext serves: one page.tsx per page, the r
 src/web/                  The website's pages, in React
   routes.ts               Which address is which page, and what is checked before one is drawn
   layout.tsx, common.tsx  The frame every page shares, and the pieces several pages use
-  activity.tsx, days.tsx  The usage panels of a profile, and the days that answer when pointed at
+  activity.tsx, days.tsx  The range selector, usage panels, calendar and day details
+  cards.tsx, copy.tsx      Card and Wrapped controls, local PNG export and clipboard feedback
+  report.tsx, insights.tsx Combined AI and GitHub summaries and period comparisons
   pages/                  Each page: what it loads, and how it is drawn
 src/server/               The API, images, sign-in, forms and queries
   app.ts                  Every route that isn't a page, the cache, and the security headers
@@ -94,11 +96,11 @@ Then sign a development build of `oms` in to it, from a second terminal:
 cd agent
 export OMS_HOME=~/.oh-my-stats-dev
 cargo run -- login --server http://localhost:8787 --gh
+cargo run -- preview
 cargo run -- sync
-cargo run -- publish
 ```
 
-Set `OMS_HOME` first. `oms login` replaces the sign-in kept in `~/.oh-my-stats`, so without it, the `oms` you use every day would start sending to your local server. In PowerShell, that line is `$env:OMS_HOME = "$HOME\.oh-my-stats-dev"`. The development build still reads your real AI tool logs, which is what gives the local pages something to show. The first `sync` reads your whole history, and if GitHub CLI is signed in it also walks your repositories for GitHub activity, so it can take several minutes.
+Set `OMS_HOME` first. `oms login` replaces the sign-in kept in `~/.oh-my-stats`, so without it, the `oms` you use every day would start sending to your local server. In PowerShell, that line is `$env:OMS_HOME = "$HOME\.oh-my-stats-dev"`. The development build still reads your real AI tool logs, which is what gives the local pages something to show. The first `sync` reads your usage history. Use `cargo run -- sync --github` on one machine to collect repository activity and enable future collection. Use `cargo run -- publish` only when you want a public profile on this server.
 
 Now open http://localhost:8787. Signing in on the website needs a GitHub App, so without one you work with the public pages: `/u/<your login>` once you have run `publish`, `/rankings`, and the images under `/u/<your login>/`. To see the pages behind sign-in, such as your dashboard at `/me`, create an app as [Run your own server](README.md#run-your-own-server) describes, with `http://localhost:8787/auth/callback` as its callback URL, and put its client ID and secret in `.dev.vars`.
 
@@ -128,7 +130,7 @@ These are what the project promises its users. A change that breaks one is a bug
 
 **On the machine**
 
-- **Only totals leave it.** Prompts, responses, code, commit messages and file paths are never uploaded. `oms preview` prints exactly what a sync sends, and has to stay true.
+- **Keep content local.** Prompts, responses, code, commit messages and file paths are never uploaded. `oms preview` must print the actual usage requests, including metadata. Optional GitHub sync uploads a separate snapshot of activity aggregates and public profile fields.
 - **Repository, organization and file names exist only inside `agent/src/github/collect.rs`.** `Snapshot`, which that module hands on, has none of them, so nothing downstream can leak one. Don't add a field to it that could hold one.
 - **The token that reads repositories stays on the machine.** The server only ever receives a token that proves who someone is.
 - **Other programs' files are read, never written.** SQLite databases are opened read-only.
@@ -171,7 +173,7 @@ Say in the pull request whether you ran the tool and compared the numbers, or wo
 
 ### Add or change a README image
 
-The dashboard and its parts are drawn in `src/shared/render/svg.ts`. The card, the badge and the preview image are in the files beside it. A new part needs its key in `COMPONENT_KEYS`, its drawing in `renderComponent`, and a row in the README's table of parts. The key gives it an address, `/u/<login>/components/<key>.svg`, and one more cached copy per theme for `purgeProfile` to remove, so check the limit above. An image has to read well in each theme, in light and in dark, and show a short note when a profile has no data for it.
+The dashboard and its parts are drawn in `src/shared/render/svg.ts`. The card, the badge and the preview image are in the files beside it. A new part needs its key in `COMPONENT_KEYS`, its drawing in `renderComponent`, and a row in the README's table of parts. The key gives it an address, `/u/<login>/components/<key>.svg`, and one more cached copy per cached theme for `purgeProfile` to remove, so check the limit above. Only the original GitHub and Tokyo Night images are cached. Other themes, custom selections and private previews use `no-store`. An image has to read well in each theme, in light and in dark, and show a short note when a profile has no data for it.
 
 The image shown where a link to the site is shared is `public/og.png`. It is `.github/banner.svg` drawn at twice its size, 2400 by 1260. After changing the drawing, open it in a browser and save a screenshot at that size. A profile's own preview, `/u/<login>/og.png`, is drawn by the server from squares, with no image library: see `src/shared/render/preview.ts`.
 

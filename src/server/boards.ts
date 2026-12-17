@@ -2,7 +2,7 @@ import { PROVIDERS } from '../shared/format.ts';
 import { costOf, findPrice } from '../shared/pricing.ts';
 import type { Price, PriceTable } from '../shared/types.ts';
 import type { Db } from './db.ts';
-import { BOARD_PAGE, previousPeriod, rankBoard, type Board, type RankedProfile, type RankingPeriod } from './rankings.ts';
+import { BOARD_PAGE, previousPeriod, rankBoard, reportedTotals, type Board, type RankedProfile, type RankingPeriod, type ScoreKind } from './rankings.ts';
 import { BadRequest } from './wire.ts';
 
 /**
@@ -12,13 +12,13 @@ import { BadRequest } from './wire.ts';
  */
 
 /** What the profiles board is ranked by. */
-export type BoardSort = 'tokens' | 'cost';
+export type BoardSort = ScoreKind | 'cost';
 
 /** How to rank the profiles board, from a page address. */
 export function boardSort(value: string | null): BoardSort {
   if (value === null || value === '' || value === 'tokens') return 'tokens';
-  if (value === 'cost') return 'cost';
-  throw new BadRequest('Choose to rank by tokens or by cost.');
+  if (value === 'cost' || value === 'output' || value === 'active-days' || value === 'streak') return value;
+  throw new BadRequest('Choose tokens, output, active days, streak or API-equivalent cost.');
 }
 
 /** With fewer profiles than this in the period before, a percentage says little, so none is given. */
@@ -171,6 +171,9 @@ export interface CostBoard extends Board {
   users: PricedProfile[];
   /** What every ranked profile's logged usage would cost together. */
   cost: number;
+  /** In displayed row order. An exact model has no independent reporting denominator. */
+  coverage: { logged: number; priced: number; reported: number | null }[];
+  partial: boolean;
 }
 
 /**
@@ -182,13 +185,19 @@ export async function costBoard(
   db: Db,
   prices: PriceTable,
   period: RankingPeriod,
-  options: { viewerId?: string | null; provider?: string | null; page?: number } = {},
+  options: { viewerId?: string | null; provider?: string | null; page?: number; model?: string | null } = {},
 ): Promise<CostBoard> {
   const { viewerId = null, provider = null, page = 1 } = options;
   const priceOf = priceList(prices);
   const profiles = new Map<string, PricedProfile & { id: string }>();
   const tools = new Map<string, { tokens: number; profiles: Set<string> }>();
-  for (const row of await loggedUsage(db, period, { named: true })) {
+  const pricedByUser = new Map<string, number>();
+  const [rows, totals] = await Promise.all([
+    loggedUsage(db, period, { named: true }),
+    options.model ? null : reportedTotals(db, period, provider),
+  ]);
+  for (const row of rows) {
+    if (options.model && options.model !== row.model) continue;
     const tokens = tokensOf(row);
     if (tokens <= 0) continue;
     const tool = tools.get(row.tool) ?? { tokens: 0, profiles: new Set<string>() };
@@ -200,7 +209,10 @@ export async function costBoard(
     profiles.set(row.id, profile);
     profile.tokens += tokens;
     const priced = priceOf(row.model);
-    if (priced) profile.cost += costAt(priced.price, row);
+    if (priced) {
+      profile.cost += costAt(priced.price, row);
+      pricedByUser.set(row.id, (pricedByUser.get(row.id) ?? 0) + tokens);
+    }
   }
   const ranked = [...profiles.values()]
     .map((profile) => ({ ...profile, cost: rounded(profile.cost) }))
@@ -210,7 +222,10 @@ export async function costBoard(
     profile.rank = i > 0 && ranked[i - 1].cost === profile.cost ? ranked[i - 1].rank : i + 1;
   });
   const own = ranked.findIndex((profile) => profile.id === viewerId);
+  const coverage = ranked.map(({ id, tokens }) => ({ logged: tokens, priced: pricedByUser.get(id) ?? 0, reported: totals ? totals.get(id) ?? 0 : null }));
   return {
+    coverage: coverage.slice((page - 1) * BOARD_PAGE, page * BOARD_PAGE),
+    partial: coverage.some(row => row.priced < row.logged || (row.reported !== null && row.logged < row.reported)),
     users: ranked.slice((page - 1) * BOARD_PAGE, page * BOARD_PAGE).map(({ rank, label, name, tokens, cost }) => ({ rank, label, name, tokens, cost })),
     position: { days: period.days, rank: own < 0 ? null : ranked[own].rank, participants: ranked.length },
     providers: [...tools]

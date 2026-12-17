@@ -201,8 +201,8 @@ test('a logged response keeps its model when the tool’s own figures put its to
 
   const week = usageWindow(tokens, 7);
   assert.deepEqual([week.total, week.activeDays, week.named], [1000, 1, 100], 'the period’s tokens and days are the figure’s');
-  assert.deepEqual(week.models, [{ key: 'claude-opus-5-5', tokens: 100, share: 1 }], 'and its logged response still names its model');
-  assert.deepEqual(usageBetween(tokens, 'before', 'Before', '2026-11-01', '2026-11-08').models, [], 'only in a period that holds the log’s date');
+  assert.deepEqual(week.models, [{ key: 'claude-opus-5-5', tokens: 100, share: 0.1 }, { key: 'Model unknown', tokens: 900, share: 0.9 }], 'logged responses and the unknown remainder add up to the total');
+  assert.deepEqual(usageBetween(tokens, 'before', 'Before', '2026-11-01', '2026-11-08').models, [{ key: 'Model unknown', tokens: 1000, share: 1 }], 'outside the log’s date only the reported figure is known');
   // A day with usage keeps its models on the day itself, and is not listed twice.
   assert.deepEqual(compute([laptop()]).modelOnly, []);
 });
@@ -214,6 +214,16 @@ test('undated account totals do not invent weekly growth or monthly activity', (
   assert.deepEqual(providerMix(tokens).rows, []);
   assert.equal(monthlyRecap({ ...metricsFor([]), tokens }).tokens, null);
   assert.deepEqual(tokens.unassigned, { total: 12345, last30: 0, last7: 0 });
+});
+
+test('new weekly activity without baseline history does not claim a measured provider increase', () => {
+  const tokens = compute([{ id: 'one', days: { '2026-11-09': { 'pi/m': [2, 2, 3, 4, 1] } } }]);
+  const week = weeklyUsage(tokens);
+  assert.equal(week.total, 11);
+  assert.equal(week.missingHistory, true);
+  assert.equal(week.topIncrease, null);
+  assert.equal(week.changePercent, null);
+  assert.equal(tokens.fresh, 4);
 });
 
 test('uncached tokens per commit use the last 30 days of logs', () => {
@@ -303,8 +313,8 @@ test('device periods use local Codex logs and each machine’s own Claude daily 
   const metrics = compute([a, b]);
   // Each month holds the dated tokens a machine counted, as its last 7 and 30 days do.
   assert.deepEqual(metrics.machines, [
-    { id: a.id, total: 1081, last7: 12, last30: 622, monthly: [{ month: '2026-10', total: 660 }, { month: '2026-11', total: 21 }] },
-    { id: b.id, total: 217, last7: 7, last30: 167, monthly: [{ month: '2026-10', total: 160 }, { month: '2026-11', total: 7 }] },
+    { id: a.id, total: 1081, last7: 12, last30: 622, daily: { '2026-10-01': 50, '2026-10-20': 610, '2026-11-09': 12, '2026-11-10': 9 }, monthly: [{ month: '2026-10', total: 660 }, { month: '2026-11', total: 21 }] },
+    { id: b.id, total: 217, last7: 7, last30: 167, daily: { '2026-10-20': 160, '2026-11-09': 7 }, monthly: [{ month: '2026-10', total: 160 }, { month: '2026-11', total: 7 }] },
   ]);
   assert.equal(metrics.total - metrics.machines.reduce((s, row) => s + row.total, 0), 480);
 });

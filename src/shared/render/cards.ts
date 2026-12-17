@@ -1,3 +1,4 @@
+import { hasModelName } from '../series.ts';
 import type { GitHubMetrics, Metrics, TokenMetrics } from '../metrics.ts';
 import {
   bar,
@@ -266,7 +267,7 @@ function tokensCard(tokens: TokenMetrics): Card {
   // The card title already says "tokens", so the word goes first when space is tight.
   const headline = `${compact(tokens.total)} tokens · ${cost} API · ${perTool}`;
   const hero = [clip(displayWidth(headline) <= CARD_WIDTH ? headline : `${compact(tokens.total)} · ${cost} API · ${perTool}`, CARD_WIDTH)];
-  for (const row of tokens.models.slice(0, 3)) {
+  for (const row of tokens.models.filter(row => hasModelName(row.model)).slice(0, 3)) {
     const share = tokens.total ? row.total / tokens.total : 0;
     const cost = row.cost === null ? '   n/a' : padStart(money(row.cost), 6);
     hero.push(
@@ -281,7 +282,7 @@ function tokensCard(tokens: TokenMetrics): Card {
     'BY TOOL',
     ...table(
       [
-        ['Tool', 'Total', 'API cost', 'Source', 'Through'],
+        ['Tool', 'Total', 'API-equivalent cost', 'Source', 'Through'],
         ...tokens.tools.map((row) => {
           const models = tokens.models.filter((m) => m.tool === row.tool);
           const cost = costLabel(row.cost, models.some((m) => m.cost !== null), row.unattributed > 0 || models.some((m) => m.cost === null));
@@ -304,9 +305,9 @@ function tokensCard(tokens: TokenMetrics): Card {
     'BY MODEL',
     ...table(
       [
-        ['Provider', 'Model', 'Total', 'Input', 'Output', 'Cache read', 'Cache write', 'API cost'],
+        ['Provider', 'Model', 'Total', 'Input', 'Output', 'Cache read', 'Cache write', 'API-equivalent cost'],
         ...tokens.models.map((row) => [
-          providerName(row.tool), row.model,
+          providerName(row.tool), hasModelName(row.model) ? row.model : 'Model unknown',
           compact(row.total),
           compact(row.input),
           compact(row.output),
@@ -334,7 +335,7 @@ function tokensCard(tokens: TokenMetrics): Card {
     `Active days      ${commas(tokens.activeDays)}${tokens.firstDay ? ` since ${tokens.firstDay}` : ''}`,
     ...(tokens.peak ? [`Peak day         ${tokens.peak.date} (${compact(tokens.peak.total)})`] : []),
     `Last 30 days     ${compact(tokens.last30.total)}`,
-    ...(tokens.last30.perCommit ? [`Uncached/commit  ${compact(tokens.last30.perCommit)} over 30 days, from synced logs`] : []),
+    ...(tokens.last30.perCommit ? [`Non-cache/commit  ${compact(tokens.last30.perCommit)} over 30 days, from synced logs`] : []),
     '',
     'HOW THIS IS COUNTED',
     "Claude Code: each signed-in machine's lifetime statistics, added together. They survive",
@@ -342,8 +343,8 @@ function tokensCard(tokens: TokenMetrics): Card {
     "Codex: your account's lifetime total, the figure behind /usage, counted once.",
     "Codex's model split comes from local logs, so tokens outside them have no known model.",
     'Without those sources, this falls back to counting local logs, once per model response.',
-    'Only totals per day and model leave a machine, never prompts, code or paths.',
-    '"API" is what this usage would cost at public list prices, not what was paid. It is a',
+    'Usage totals and machine metadata are uploaded. Prompts, code and paths stay local.',
+    'API-equivalent cost uses current public API list prices. It is a',
     'minimum when "≥" appears, because tokens without a known model or price are left out.',
     ...(tokens.unpricedModels.length ? [`No public price for: ${tokens.unpricedModels.join(', ')}.`] : []),
   ];

@@ -26,7 +26,8 @@ fn local_github_token(config: &Config) -> Option<String> {
 }
 
 pub fn print_setup_hint(config: &Config) {
-    println!("\nGitHub repository stats are optional. Set them up on one machine.");
+    println!("\nGitHub repository stats are optional. On one machine, `oms sync --github` enables them for future syncs.");
+    println!("This separate upload includes aggregate activity and your public GitHub profile. The repository token stays local.");
     if configured_github_token(config).is_some() {
         println!("Run `oms sync --github` to collect stats with your configured GitHub token.");
     } else {
@@ -38,7 +39,18 @@ pub fn print_setup_hint(config: &Config) {
 
 /// Told to the server with each upload, so a machine without access isn't asked to collect.
 pub fn has_access(config: &Config) -> bool {
-    local_github_token(config).is_some()
+    config.github_activity.unwrap_or(config.login.is_some()) && local_github_token(config).is_some()
+}
+
+#[cfg(test)]
+#[test]
+fn repository_access_requires_an_opt_in_on_a_new_connection() {
+    let mut config = Config { login: Some("octo".into()), github_token: Some("fixture".into()), github_activity: Some(false), ..Default::default() };
+    assert!(!has_access(&config), "having a credential alone does not opt in");
+    config.github_activity = Some(true);
+    assert!(has_access(&config));
+    config.github_activity = None;
+    assert!(has_access(&config), "a legacy installation keeps its schedule");
 }
 
 pub fn collect_and_upload(store: &mut Store, config: &Config, log: Log<'_>) -> Result<()> {

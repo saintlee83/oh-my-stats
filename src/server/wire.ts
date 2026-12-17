@@ -1,14 +1,12 @@
 import type { GitHubMetrics } from '../shared/metrics.ts';
 import { cleanGitHubProfile } from '../shared/profile.ts';
+import { EARLIEST_USAGE, isCalendarDate } from '../shared/time.ts';
 import type { TokenBreakdown, TokenTotals, ToolTotals, UsageTuple } from '../shared/types.ts';
 
 /** Validates everything agents send. Model names end up on public pages, so they stay strict. */
 
 export class BadRequest extends Error {}
 
-const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-/** No AI tool logged usage before this, so an earlier date can't be real. */
-const EARLIEST_DAY = '2020-01-01';
 const MAX_MODELS_PER_DAY = 200;
 const MAX_TOOLS_PER_UPLOAD = 20;
 /** Far beyond any real profile. Pages draw all of this, so it can't grow without limit. */
@@ -18,6 +16,7 @@ const MAX_METRICS_DEPTH = 8;
 const TOOL = /^[a-z][a-z0-9_-]{0,31}$/;
 export const isToolName = (value: string) => TOOL.test(value);
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@+\-/]{0,119}$/;
+export const isModelName = (value: string) => MODEL.test(value);
 const MACHINE_ID = /^[a-f0-9]{16,64}$/;
 const MAX_TOKENS = 1e15;
 
@@ -78,22 +77,22 @@ function parseKey(key: string): void {
   assert(MODEL.test(key.slice(slash + 1)), 'bad model name');
 }
 
-function parseDaily(value: unknown): Record<string, number> {
+function parseDaily(value: unknown, latest: string): Record<string, number> {
   assert(isObject(value), 'daily must be an object');
   const out: Record<string, number> = {};
   for (const [date, tokens] of Object.entries(value)) {
-    assert(DATE.test(date), 'bad date');
+    assert(isCalendarDate(date) && date >= EARLIEST_USAGE && date <= latest, 'bad date');
     assert(isCount(tokens), 'bad daily value');
     out[date] = tokens;
   }
   return out;
 }
 
-function parseFigure(value: unknown): ToolTotals {
+function parseFigure(value: unknown, latest: string): ToolTotals {
   assert(isObject(value), 'a tool total must be an object');
   assert(value.scope === 'machine' || value.scope === 'account', 'bad scope');
   assert(isCount(value.total), 'bad total');
-  assert(value.asOf === null || value.asOf === undefined || (typeof value.asOf === 'string' && DATE.test(value.asOf)), 'bad asOf');
+  assert(value.asOf === null || value.asOf === undefined || (isCalendarDate(value.asOf) && value.asOf <= latest), 'bad asOf');
   const figure: ToolTotals = { scope: value.scope, total: value.total, asOf: (value.asOf as string | null | undefined) ?? null };
   if (value.models !== undefined && value.models !== null) {
     assert(isObject(value.models), 'bad models');
@@ -104,7 +103,7 @@ function parseFigure(value: unknown): ToolTotals {
       figure.models[model] = usage as TokenBreakdown;
     }
   }
-  if (value.daily !== undefined && value.daily !== null) figure.daily = parseDaily(value.daily);
+  if (value.daily !== undefined && value.daily !== null) figure.daily = parseDaily(value.daily, latest);
   return figure;
 }
 
@@ -115,6 +114,7 @@ export interface UsageUpload {
   totals: TokenTotals;
   /** False when the machine has no GitHub access. Older agents don't say, and can. */
   canCollectGitHub: boolean;
+  moreBatches?: boolean;
 }
 
 /** Rejects dates in the future, allowing for the world's timezones. */
@@ -128,7 +128,7 @@ export function parseUsageUpload(value: unknown, now: Date): UsageUpload {
   const dayEntries = Object.entries((value.days as Record<string, unknown> | undefined) ?? {});
   assert(dayEntries.length <= 400, 'too many days in one upload');
   for (const [date, rows] of dayEntries) {
-    assert(DATE.test(date) && date >= EARLIEST_DAY && date <= latest, `bad date: ${date.slice(0, 12)}`);
+    assert(isCalendarDate(date) && date >= EARLIEST_USAGE && date <= latest, `bad date: ${date.slice(0, 12)}`);
     assert(isObject(rows), 'a day must be an object');
     assert(Object.keys(rows).length <= MAX_MODELS_PER_DAY, 'too many models in one day');
     const parsed: Record<string, UsageTuple> = {};
@@ -146,10 +146,10 @@ export function parseUsageUpload(value: unknown, now: Date): UsageUpload {
   assert(toolEntries.length <= MAX_TOOLS_PER_UPLOAD, 'too many tools in one upload');
   for (const [tool, figure] of toolEntries) {
     assert(TOOL.test(tool), 'bad tool name');
-    totals[tool] = parseFigure(figure);
+    totals[tool] = parseFigure(figure, latest);
   }
 
-  return { machine, timezone: isValidTimezone(value.timezone) ? value.timezone : null, days, totals, canCollectGitHub: value.canCollectGitHub !== false };
+  return { machine, timezone: isValidTimezone(value.timezone) ? value.timezone : null, days, totals, canCollectGitHub: value.canCollectGitHub !== false, moreBatches: value.moreBatches === true };
 }
 
 function assertBounded(value: unknown, depth = 0): void {
@@ -191,7 +191,14 @@ const changes = { add: num, del: num };
 const namedCounts = list(fields({ name: string, count: num }));
 const months = list(num, 12);
 
-const githubShape = fields<Omit<GitHubMetrics, 'profile'>>({
+const activityShape = fields<NonNullable<GitHubMetrics['activity']>>({
+  through: isCalendarDate,
+  timezone: isValidTimezone,
+  weekly: num, previous7: num,
+  years: list(fields({ year: num, languages: namedCounts, hours: list(num, 24), bestStreak: num })),
+});
+
+const githubShape = fields<Omit<GitHubMetrics, 'profile' | 'activity'>>({
   login: string, memberSince: string, commitsLast30: num,
   counts: fields({ ...kinds, merged: num, comments: num, calendar: num, attributed: num }),
   thisYear: fields({ ...kinds, year: num, calendar: num }),
@@ -226,6 +233,7 @@ export function parseGitHubMetrics(value: unknown): GitHubMetrics {
   assertBounded(value);
   assert(isObject(value), 'metrics must be an object');
   const profile = cleanGitHubProfile(value.profile);
+  if (value.activity !== undefined) assert(activityShape(value.activity), 'GitHub activity has missing or invalid fields');
   assert(githubShape(value), 'GitHub metrics have missing or invalid fields');
   return { ...value, profile };
 }

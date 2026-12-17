@@ -111,10 +111,15 @@
       Write-Host "Couldn't restart the background service. Run: oms service install"
     }
   } elseif (-not $env:OMS_UPDATING) {
-    Write-Host 'Next, sign this machine in and keep it tracking:'
+    Write-Host 'Next, connect this machine and sync once.'
     Write-Host ''
     Write-Host '  oms login'
+    Write-Host '  oms preview   # optional'
     Write-Host '  oms sync'
+    Write-Host 'Optional background tracking (read every 5 minutes, upload daily):'
     Write-Host '  oms service install'
+    Write-Host 'Optional GitHub activity on one machine with GitHub CLI:'
+    Write-Host '  gh auth status'
+    Write-Host '  oms sync --github'
   }
 }

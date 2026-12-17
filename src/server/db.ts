@@ -34,6 +34,8 @@ export interface MachineRow {
   agent_version: string | null;
   created_at: string;
   last_seen_at: string;
+  last_synced_at: string | null;
+  sync_issue: 'invalid' | 'quota' | 'server' | null;
 }
 
 export interface GitHubIdentity {
@@ -140,7 +142,7 @@ export async function upsertMachine(db: Db, userId: string, machine: MachineInfo
 
 export async function listMachines(db: Db, userId: string): Promise<MachineRow[]> {
   const { results } = await db
-    .prepare('SELECT id, name, platform, agent_version, created_at, last_seen_at FROM machines WHERE user_id = ? ORDER BY last_seen_at DESC')
+    .prepare('SELECT id, name, platform, agent_version, created_at, last_seen_at, last_synced_at, sync_issue FROM machines WHERE user_id = ? ORDER BY last_seen_at DESC')
     .bind(userId)
     .all<MachineRow>();
   return results;
@@ -164,6 +166,10 @@ export async function deleteMachine(db: Db, userId: string, machineId: string): 
 const MAX_ROWS_PER_ACCOUNT_PER_DAY = 20_000;
 
 export class OverQuota extends Error {}
+
+export function recordSyncIssue(db: Db, session: SessionRow, issue: NonNullable<MachineRow['sync_issue']>) {
+  return db.prepare('UPDATE machines SET sync_issue = ? WHERE user_id = ? AND id = ?').bind(issue, session.user_id, session.machine_id).run();
+}
 
 /** Each uploaded day replaces that machine's rows for the day, so a retried upload changes nothing. */
 export async function saveUsage(db: Db, userId: string, upload: UsageUpload, now: string): Promise<void> {
@@ -234,6 +240,11 @@ export async function saveUsage(db: Db, userId: string, upload: UsageUpload, now
   }
   if (upload.timezone) {
     statements.push(db.prepare('UPDATE users SET timezone = ? WHERE id = ? AND timezone <> ?').bind(upload.timezone, userId, upload.timezone));
+  }
+  // A heartbeat is a successful sync too. Commit the marker with the data,
+  // so a failed write or a partial history cannot advance the timestamp.
+  if (!upload.moreBatches) {
+    statements.push(db.prepare('UPDATE machines SET last_synced_at = ?, sync_issue = NULL WHERE user_id = ? AND id = ?').bind(now, userId, machineId));
   }
   if (statements.length) await db.batch(statements);
 }

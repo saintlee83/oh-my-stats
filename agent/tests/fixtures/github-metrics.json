@@ -1,4 +1,5 @@
 {
+  "activity": {"through": "2026-11-09", "timezone": "Asia/Seoul", "weekly": 1, "previous7": 0, "years": [{"year": 2026, "hours": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0], "languages": [{"name": "Rust", "count": 5}], "bestStreak": 1}]},
   "churn": {"add": 5, "bulk": {"commits": 0, "lines": 0}, "del": 2, "docs": {"add": 0, "del": 0}, "monthly": [{"add": 5, "del": 2, "month": "2026-11"}], "rows": [{"add": 5, "del": 2, "name": "Rust", "net": 3}], "skipped": 0},
   "coauthors": {"byKind": {"ai": 0, "bot": 0, "person": 0}, "coauthored": 0, "privatePeople": 0, "rows": [], "solo": 0, "soloShare": 0.0},
   "commitsLast30": 1,

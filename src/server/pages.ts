@@ -1,6 +1,7 @@
 import type { ComponentKey } from '../shared/render/svg.ts';
 import { commas } from '../shared/format.ts';
 import type { UserRow } from './db.ts';
+import type { CostBoard } from './boards.ts';
 import type { RankingPeriod, Standing } from './rankings.ts';
 import { STYLE } from './style.ts';
 
@@ -100,6 +101,8 @@ export interface ProfileRows {
   names?: boolean;
   /** The heading of a column for each row's `cost`. The list is then measured by cost. */
   cost?: string;
+  coverage?: CostBoard['coverage'];
+  single?: boolean;
 }
 
 export const periodLabel = (days: RankingPeriod['days']) =>
@@ -113,6 +116,16 @@ export const profileCount = (count: number) => `${commas(count)} ranked public $
 
 /** What the landing page shows of the public rankings. */
 export interface LandingBoard {
+  preview: {
+    login: string | null;
+    days: { date: string; total: number }[];
+    timezone: string;
+    contributions: number;
+    period: string;
+    commits: number;
+    pulls: number;
+    year: number;
+  };
   leaders: Standing[];
   participants: number;
   /** What every ranked profile has used together, all time. */

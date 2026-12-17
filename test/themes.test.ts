@@ -62,5 +62,6 @@ test('the GitHub theme draws usage in green, as GitHub’s contribution graph do
 
 test('theme names are read loosely, and anything unknown is the default', () => {
   for (const name of ['tokyo-night', 'tokyonight', 'Tokyo Night', 'TOKYO_NIGHT']) assert.equal(themeNamed(name), 'tokyo-night', name);
-  for (const name of [null, '', 'github', 'GitHub', 'dracula', '__proto__', 'constructor']) assert.equal(themeNamed(name), 'github', String(name));
+  for (const name of ['dracula', 'catppuccin', 'nord']) assert.equal(themeNamed(name.toUpperCase()), name);
+  for (const name of [null, '', 'github', 'GitHub', 'unknown', '__proto__', 'constructor']) assert.equal(themeNamed(name), 'github', String(name));
 });

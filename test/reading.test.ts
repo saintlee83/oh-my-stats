@@ -79,8 +79,8 @@ test('how we count says what each number is and where it stops being reliable', 
     'input, output, cache reads and cache writes',
     'Adding across machines', 'Counting once',
     'The rest is undated',
-    'at public API list prices', 'It is not what was paid', 'Cost is a minimum, marked ≥',
-    'Private work is included because only numbers are uploaded',
+    'at public API list prices', 'Subscription bills can differ', 'Cost is a minimum, marked ≥',
+    'Private work is included in aggregate counts',
     'Rankings list published profiles only', 'positive usage', '1, 1, 3', 'today’s date in UTC',
     'uploads once a day', 'cached for 5 minutes',
     'It cannot check that the usage happened',
@@ -251,7 +251,8 @@ test('the landing page explains how it works in three steps and answers question
   const page = await text(app(), '/');
   const [, steps] = /<ol class="steps">(.*?)<\/ol>/s.exec(page) ?? [];
   assert.equal(steps.match(/<li><h3>[^<]+<\/h3><p>/g)?.length, 3);
-  assert.match(steps, /Only totals are uploaded/);
+  assert.match(steps, /Review the upload/);
+  assert.doesNotMatch(page, /Only totals are uploaded|Only totals leave your machine/);
 
   const [, questions] = /<div class="panel faq">(.*?)<\/div>/s.exec(page) ?? [];
   const asked = [...questions.matchAll(/<details><summary>([^<]+)<\/summary><p>.+?<\/p><\/details>/gs)].map(([, question]) => question);
@@ -259,7 +260,7 @@ test('the landing page explains how it works in three steps and answers question
   assert.ok(asked.every((question) => question.endsWith('?')));
   for (const answer of [
     'Your profile stays hidden until you publish it',
-    'Run <code>oms preview</code> to see exactly what would be uploaded',
+    'Run <code>oms preview</code> to inspect the usage upload',
     'At public API list prices',
     'an account-wide total, such as Codex’s, is counted once',
     'uploads once a day',

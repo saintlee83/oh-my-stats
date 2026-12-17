@@ -16,6 +16,9 @@ pub struct Config {
     pub timezone: Option<String>,
     /// Optional, for collecting GitHub stats without the GitHub CLI. It never leaves this machine.
     pub github_token: Option<String>,
+    /// New connections opt in with `oms sync --github`. Older signed-in
+    /// installs without the setting keep their existing collection schedule.
+    pub github_activity: Option<bool>,
     pub named_coauthors: Vec<String>,
     pub agent_coauthors: Vec<String>,
     pub exclude_languages: Vec<String>,

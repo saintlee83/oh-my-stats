@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "start": "wrangler dev --config dist/server/wrangler.json",
+    "start": "wrangler dev --config dist/server/wrangler.json --persist-to .wrangler/state",
     "db:local": "wrangler d1 migrations apply DB --local",
     "deploy": "vite build && wrangler deploy --config dist/server/wrangler.json",
     "types": "wrangler types",

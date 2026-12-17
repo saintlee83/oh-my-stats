@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { commas, compact, money, niceMax, percent, shareOf } from '../shared/format.ts';
 import type { LoggedMonth, TokenMetrics } from '../shared/metrics.ts';
-import { SERIES_COLORS, seriesOf } from '../shared/series.ts';
+import { hasModelName, SERIES_COLORS, seriesOf } from '../shared/series.ts';
 import { lastMonths, MONTHS, WEEKDAYS } from '../shared/time.ts';
 
 /**
@@ -81,8 +81,41 @@ function monthsOf(tokens: TokenMetrics, first: string | undefined): string[] {
   return first ? lastMonths(today.slice(0, 7), 12).filter((month) => month >= first) : [];
 }
 
-export function TrendPanels({ tokens }: { tokens: TokenMetrics }) {
+export function MonthlyActivity({ tokens, first, last, timezone }: { tokens: TokenMetrics; first: string; last: string; timezone: string }) {
+  const index = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+  const months = lastMonths(last.slice(0, 7), index(last) - index(first) + 1);
+  const providers = seriesOf(tokens).providers;
+  const totals = new Map<string, Map<string, number>>();
+  for (const day of tokens.dated) {
+    if (day.date < first || day.date > last) continue;
+    const month = day.date.slice(0, 7);
+    const tools = totals.get(month) ?? new Map<string, number>();
+    for (const [key, amount] of Object.entries(day.byTool)) tools.set(key, (tools.get(key) ?? 0) + amount);
+    totals.set(month, tools);
+  }
+  const columns = months.map(month => {
+    const parts = providers.map(({ key, label, slot }, place) => ({
+      name: label, color: seriesColor(slot), place, value: totals.get(month)?.get(key) ?? 0,
+    })).filter(part => part.value > 0);
+    const total = sum(parts.map(part => part.value));
+    return { label: month, detail: `${month} · ${commas(total)} tokens. ${parts.map(part => part.name + ' ' + compact(part.value)).join(', ')}`, parts, total };
+  });
+  return (
+    <section className="panel">
+      <h2>Token activity · By month</h2>
+      <p className="muted">{`${first} – ${last} · ${timezone} · ${commas(sum(columns.map(c => c.total)))} dated tokens`}</p>
+      <div className="monthly-plot">
+        <Columns columns={columns} max={niceMax(Math.max(0, ...columns.map(c => c.total)))} scale={compact} />
+      </div>
+      <details><summary>Monthly figures</summary>{columns.map(c => <p key={c.label}>{c.detail}</p>)}</details>
+    </section>
+  );
+}
+
+export function TrendPanels({ tokens, timezone }: { tokens: TokenMetrics; timezone: string }) {
   const months = monthsOf(tokens, [tokens.firstDay?.slice(0, 7), tokens.logged[0]?.month].filter((month) => month !== undefined).sort()[0]);
+  const today = tokens.daily.at(-1)!.date;
+  const span = `${months[0]}-01 – ${today} · ${timezone}`;
   const logged = new Map(tokens.logged.map(({ month, models }) => [month, models]));
   const known = new Map(seriesOf(tokens).models.map((item, place) => [item.key, { ...item, place }]));
 
@@ -100,7 +133,7 @@ export function TrendPanels({ tokens }: { tokens: TokenMetrics }) {
   };
 
   const shares: Column[] = months.map((month) => {
-    const rows = logged.get(month) ?? [];
+    const rows = (logged.get(month) ?? []).filter(row => hasModelName(row.model));
     const whole = sum(rows.map(tokensOf));
     const parts = whole ? modelParts(rows.map((row) => [row.model, tokensOf(row) / whole])) : [];
     return {
@@ -144,7 +177,7 @@ export function TrendPanels({ tokens }: { tokens: TokenMetrics }) {
     }
   }
   const perResponse = [...perModel]
-    .filter(([, entry]) => entry.responses > 0)
+    .filter(([model, entry]) => entry.responses > 0 && hasModelName(model))
     .map(([model, entry]) => ({ model, value: entry.tokens / entry.responses, responses: entry.responses }))
     .sort((a, b) => b.value - a.value || a.model.localeCompare(b.model));
 
@@ -166,36 +199,36 @@ export function TrendPanels({ tokens }: { tokens: TokenMetrics }) {
     <div className="activity-panels trends">
       {hasLogs ? (
         <section className="panel">
-          <h2>Models by month</h2>
-          <p className="muted">Each month’s share of the tokens logged responses name a model for, over the last 12 months.</p>
+          <h2>Models by month · Last 12 months</h2>
+          <p className="muted">{span}. Shares use known-model tokens from logs only.</p>
           <Columns columns={shares} max={1} scale={(value) => percent(value, 0)} />
         </section>
       ) : null}
       {costs.some(({ parts }) => parts.length) ? (
         <section className="panel">
-          <h2>Cost by month</h2>
-          <p className="muted">At API list price, for logged responses of models with a known price: a yardstick, not a bill.</p>
+          <h2>API-equivalent cost · Last 12 months</h2>
+          <p className="muted">{span}. Current API list prices for logged responses with a known price. Missing prices and logs make these lower bounds.</p>
           <Columns columns={costs} max={costMax} scale={(value) => (value ? money(value) : '$0')} />
         </section>
       ) : null}
       {hasLogs ? (
         <section className="panel">
-          <h2>Cache reads by month</h2>
-          <p className="muted">Share of input tokens read from cache, which costs less than sending the same context again.</p>
+          <h2>Cache hit rate · Last 12 months</h2>
+          <p className="muted">{span}. Cache reads divided by input, reads and writes from logs.</p>
           <Columns columns={caches} max={1} scale={(value) => percent(value, 0)} />
         </section>
       ) : null}
       {dated ? (
         <section className="panel">
-          <h2>Tokens by day of the week</h2>
-          <p className="muted">Every dated day so far, in the profile’s own time zone.</p>
+          <h2>Tokens by day of the week · Lifetime</h2>
+          <p className="muted">{tokens.firstDay} – {tokens.dated.at(-1)?.date} · {timezone}. Dated activity only.</p>
           <Columns columns={weekdays} max={niceMax(Math.max(...week.map((day) => day.total)))} scale={compact} />
         </section>
       ) : null}
       {perResponse.length ? (
         <section className="panel">
-          <h2>Tokens per response</h2>
-          <p className="muted">By model, over every logged response. A response counts the context it reads from cache, so long sessions raise it.</p>
+          <h2>Tokens per response · Lifetime</h2>
+          <p className="muted">{timezone} · Logged tokens divided by responses for each model, including cache reads.</p>
           <table className="shares per-response">
             <thead className="sr"><tr><th>Model</th><th aria-hidden="true"></th><th>Tokens per response</th></tr></thead>
             <tbody>
@@ -219,7 +252,7 @@ export function TrendPanels({ tokens }: { tokens: TokenMetrics }) {
 }
 
 /** Each month's dated tokens by machine, for the dashboard: machine names are for their owner. */
-export function MachineMonths({ tokens, names }: { tokens: TokenMetrics; names: Map<string, string> }) {
+export function MachineMonths({ tokens, names, timezone }: { tokens: TokenMetrics; names: Map<string, string>; timezone?: string }) {
   const machines = tokens.machines.filter(({ monthly }) => monthly.length);
   const months = monthsOf(tokens, machines.flatMap(({ monthly }) => monthly.map(({ month }) => month)).sort()[0]);
   if (!months.length) return null;
@@ -242,8 +275,8 @@ export function MachineMonths({ tokens, names }: { tokens: TokenMetrics; names: 
   });
   return (
     <section className="panel">
-      <h2>Machines by month</h2>
-      <p className="muted">The dated tokens each machine counted, over the last 12 months. Account usage with no matching machine is left out.</p>
+      <h2>Machines by month · Last 12 months</h2>
+      <p className="muted">{months[0]}-01 – {tokens.daily.at(-1)!.date} · {timezone}. Dated tokens per machine. Account usage with no matching machine is left out.</p>
       <Columns columns={columns} max={niceMax(Math.max(...columns.map(({ parts }) => sum(parts.map((part) => part.value)))))} scale={compact} />
     </section>
   );

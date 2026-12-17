@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { GROUP_LIMITS, groupSlug, openGroup, PUBLIC_GROUPS_SHOWN } from '../src/server/groups.ts';
 import { rankBoard, rankingPeriod } from '../src/server/rankings.ts';
 import { commas, compact } from '../src/shared/format.ts';
-import { api, app, machine, MACHINE_A, octo, ORIGIN, SECRET_NAME, upload, webLogin, webPost, type GitHubUser } from './harness.ts';
+import { api, app, fakeCache, machine, MACHINE_A, octo, ORIGIN, SECRET_NAME, upload, webLogin, webPost, type GitHubUser } from './harness.ts';
 import type { testDb } from './sqlite-d1.ts';
 
 /** Who the tests are about: an owner, a member with a public profile, one with a private profile, and a stranger. */
@@ -705,7 +705,7 @@ test('the groups page lists public groups, largest first, and shows a signed-in 
   assert.match(mine, /3 of 20 · Only you can see this list\./);
   assert.deepEqual([...mine.matchAll(/<a href="[^"]+">([^<]+)<\/a>((?:<span class="badge[^"]*">[^<]+<\/span>)*)/g)].map(([, name, badges]) => [name, badges.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]),
     [['Also small', 'Public Owner'], ['Closed', 'Private'], ['Large', 'Public']]);
-  assert.match(own, /<details class="group-start"><summary class="button">Start a group<\/summary>\s*<form action="\/groups" method="post">/);
+  assert.match(own, /<details class="group-start" id="start-group"><summary class="button">Start a group<\/summary>\s*<form action="\/groups" method="post">/);
   assert.doesNotMatch(await page('/groups', 'mallory'), /Closed|Not listed/);
   assert.match(await page('/groups', 'mallory'), /You are not in a group yet\./);
 
@@ -719,4 +719,74 @@ test('the groups page lists public groups, largest first, and shows a signed-in 
   assert.equal(crowded.match(/<li>/g)?.length, PUBLIC_GROUPS_SHOWN, 'at most a hundred');
   assert.match(crowded, /<p class="muted">The 100 largest<\/p>/);
   assert.ok(crowded.includes(`<a href="${large}">Large</a>`), 'the largest are the ones kept');
+});
+
+test('a private preview stays owner-only through joining, publishing and unpublishing with cached public images', async () => {
+  const cache = fakeCache();
+  const { page, get, start, join, post, usage, context } = await world({ cache });
+  const token = await usage('octo', { '2026-11-09': 12671 }, false);
+  const image = 'readme.svg?parts=weekly,tokens&theme=dracula';
+  const year = 'wrapped.svg?year=2026&include=tokens';
+  const resources = ['', '/dashboard.svg', '/og.png', '/badge.svg', '/rank-badge.svg', '/ranking.svg', '/components/year.svg', '/cards/tokens.txt', '/' + image, '/' + year];
+  const check = async (visible: boolean) => {
+    for (const viewer of [null, 'octo', 'alpha', 'mallory'] as const) {
+      for (const suffix of resources) {
+        const response = await get('/u/octo' + suffix, viewer);
+        assert.equal(response.status, visible ? 200 : 404, `${suffix} for ${viewer}`);
+        if (!visible) assert.deepEqual(await told(response), await told(await get('/u/absent' + suffix, viewer)));
+      }
+      const board = await page('/rankings?days=7', viewer);
+      assert.equal(board.includes('href="/u/octo"'), visible);
+    }
+    for (const suffix of [image, year]) {
+      const owner = await get('/me/' + suffix, 'octo');
+      assert.equal(owner.status, 200);
+      assert.equal(owner.headers.get('cache-control'), 'no-store');
+      assert.equal(owner.headers.get('cross-origin-resource-policy'), 'same-origin');
+      assert.match(await owner.text(), /12.7k/);
+      assert.equal((await get('/me/' + suffix)).status, 404);
+      const other = await get('/me/' + suffix, 'alpha');
+      assert.doesNotMatch(await other.text(), /12.7k|@octo/);
+    }
+  };
+  const privatePage = await page('/me', 'octo');
+  assert.match(privatePage, /Public profile <span class="badge">Private[\s\S]*Group sharing <span class="badge">Off/);
+  assert.doesNotMatch(privatePage, /Copy Markdown|\/u\/octo\/readme\.svg/);
+  assert.equal((await get('/me/preview')).status, 307);
+  const preview = await get('/me/preview', 'octo');
+  assert.equal(preview.headers.get('cache-control'), 'no-store');
+  assert.match(await preview.text(), /noindex[\s\S]*Private preview[\s\S]*12.7k/);
+  assert.doesNotMatch(await page('/me/preview', 'mallory'), /@octo|12.7k/);
+  await check(false);
+  const group = await start('alpha', 'Small team', 'public');
+  await join(group, 'octo');
+  assert.match(await page('/me', 'octo'), /Group sharing[\s\S]*Small team/);
+  const apiState = await (await context.call('/v1/me', api(token, 'GET'))).json() as { groups: string[] };
+  assert.deepEqual(apiState.groups, ['Small team']);
+  const audience = async (visible: boolean) => {
+    for (const viewer of [null, 'octo', 'alpha', 'mallory'] as const) {
+      const rows = boardRows(await page(group, viewer));
+      const canSee = visible || viewer === 'alpha' || viewer === 'octo';
+      assert.equal(rows.some(row => row.login === 'octo' && row.tokens === '12,671'), canSee);
+    }
+  };
+  await check(false);
+  await audience(false);
+  await post('/me/visibility', 'octo', { public: '1' });
+  await check(true);
+  await audience(true);
+  const publicSettings = await page('/me', 'octo');
+  assert.match(publicSettings, /Public profile <span class="badge live">Public/);
+  assert.match(publicSettings, /Copy Markdown/);
+  assert.ok(cache.store.size > 3);
+  for (const [url, response] of cache.store) {
+    assert.equal(response.headers.get('cache-control'), 'public, max-age=300', url);
+    assert.ok(!url.includes('readme.svg') && !url.includes('wrapped.svg'));
+    if (url.includes('profile-page')) assert.doesNotMatch(await response.clone().text(), new RegExp(`${MACHINE_A}|${SECRET_NAME}|Small team`));
+  }
+  await post('/me/visibility', 'octo', { public: '0' });
+  assert.equal(cache.store.size, 0);
+  await check(false);
+  await audience(false);
+  assert.match(await page('/me', 'octo'), /Cached copies may last up to five minutes[\s\S]*Group sharing[\s\S]*Small team/);
 });

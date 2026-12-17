@@ -152,9 +152,16 @@ pub fn compute(snapshot: &Snapshot, tz: Tz, now: DateTime<Utc>, max_commit_lines
     let mut scopes = [Kinds::default(); 3];
     let mut yearly: BTreeMap<i32, Kinds> = BTreeMap::new();
     let mut grid: BTreeMap<i32, [i64; 12]> = BTreeMap::new();
+    let mut commit_hours: BTreeMap<i32, [i64; 24]> = BTreeMap::new();
+    let mut languages_by_year: BTreeMap<i32, HashMap<String, i64>> = BTreeMap::new();
+    let cutoff = today.to_string();
 
     let mut record = |at: &str, kind: usize, scope: Scope| {
         let Some(when) = zoned(at, tz) else { return };
+        if when.date > cutoff { return; }
+        if kind == 0 {
+            commit_hours.entry(when.year).or_default()[when.hour as usize] += 1;
+        }
         punch[when.weekday][when.hour as usize] += 1;
         bucket_counts[bucket_index(when.hour)] += 1;
         scopes[scope_slot(scope)].bump(kind);
@@ -236,6 +243,9 @@ pub fn compute(snapshot: &Snapshot, tz: Tz, now: DateTime<Utc>, max_commit_lines
                     bucket.0 += add;
                     bucket.1 += del;
                     written.entry(language.clone()).or_default()[scope_slot(commit.scope)] += add;
+                    if *add > 0 && when.date <= cutoff {
+                        *languages_by_year.entry(when.year).or_default().entry(language.clone()).or_default() += add;
+                    }
                 }
             }
         }
@@ -317,6 +327,25 @@ pub fn compute(snapshot: &Snapshot, tz: Tz, now: DateTime<Utc>, max_commit_lines
     let calendar_year: i64 = snapshot.calendar.iter().filter(|(date, _)| date.starts_with(&format!("{this_year}-"))).map(|(_, count)| count).sum();
     let current = yearly.get(&this_year).copied().unwrap_or_default();
 
+    // Keep only aggregates. A user's busiest commit hour is a time of day,
+    // never an estimate of how long they spent writing code.
+    let mut calendar_years: BTreeMap<i32, Vec<(String, i64)>> = BTreeMap::new();
+    let mut weeks = [0i64; 2];
+    for (date, count) in &snapshot.calendar {
+        let Ok(day) = date.parse::<NaiveDate>() else { continue };
+        if day > today || *count == 0 { continue; }
+        let age = (today - day).num_days();
+        if age < 14 { weeks[age as usize / 7] += count; }
+        calendar_years.entry(day.year()).or_default().push((date.clone(), *count));
+    }
+    let activity_years: Vec<_> = years.iter().map(|row| {
+        let year = row["year"].as_i64().unwrap_or_default() as i32;
+        let mut languages = ranked(languages_by_year.remove(&year).unwrap_or_default());
+        languages.truncate(10);
+        let (_, best) = streaks(&calendar_years.remove(&year).unwrap_or_default(), today);
+        json!({ "year": year, "hours": commit_hours.remove(&year).unwrap_or_default(), "languages": languages, "bestStreak": best })
+    }).collect();
+
     let coauthors = &snapshot.coauthors;
     let denominator = coauthors.coauthored_commits;
     let mut coauthor_rows: Vec<(String, &str, i64)> = coauthors.named.iter().map(|row| (row.label.clone(), row.kind, row.commits)).collect();
@@ -330,6 +359,7 @@ pub fn compute(snapshot: &Snapshot, tz: Tz, now: DateTime<Utc>, max_commit_lines
     json!({
         "login": snapshot.login,
         "memberSince": snapshot.member_since,
+        "activity": { "through": cutoff, "timezone": tz.name(), "weekly": weeks[0], "previous7": weeks[1], "years": activity_years },
         "profile": {
             "name": snapshot.profile.name, "bio": snapshot.profile.bio, "company": snapshot.profile.company,
             "location": snapshot.profile.location, "hireable": snapshot.profile.hireable,
@@ -539,6 +569,28 @@ mod tests {
         let rows: Vec<(&str, i64)> = metrics["languages"].as_array().unwrap().iter().map(|row| (row["name"].as_str().unwrap(), row["lines"].as_i64().unwrap())).collect();
         assert_eq!(rows, vec![("Python", 15), ("Lua", 2)]);
         assert_eq!(metrics["languageTotals"], json!({ "personal": 10, "org": 0, "external": 0, "gist": 7 }));
+    }
+
+    #[test]
+    fn wrapped_counts_commit_hours_and_languages_only_in_their_local_year() {
+        let mut snapshot = empty();
+        snapshot.commits = vec![
+            commit("past", "2025-12-31T14:30:00Z", Scope::Org),
+            commit("today", "2025-12-31T16:30:00Z", Scope::Personal),
+        ];
+        snapshot.churn.insert("past".into(), churn_of(&[("Go", 100, 9)]));
+        snapshot.churn.insert("today".into(), churn_of(&[("Rust", 12, 2), ("CSS", 80, 0), (DOCS_DATA, 1000, 0)]));
+        snapshot.calendar = days(&["2025-12-31", "2026-01-01", "2026-01-02", "2026-11-02", "2026-11-03", "2026-11-09"]);
+        let metrics = compute(&snapshot, SEOUL, now(), DEFAULT_MAX_COMMIT_LINES, &["css".into()]);
+        let activity = &metrics["activity"];
+        assert_eq!(activity["weekly"], 2);
+        assert_eq!(activity["previous7"], 1);
+        assert_eq!(activity["years"][0]["languages"], json!([{ "name": "Rust", "count": 12 }]));
+        assert_eq!(activity["years"][0]["hours"][1], 1);
+        assert_eq!(activity["years"][0]["bestStreak"], 2);
+        assert_eq!(activity["years"][1]["languages"], json!([{ "name": "Go", "count": 100 }]));
+        assert_eq!(activity["years"][1]["hours"][23], 1);
+        assert_eq!(activity["years"][1]["bestStreak"], 1);
     }
 
     #[test]

@@ -36,7 +36,11 @@ async function pages(usage: Record<string, unknown>) {
   const cookie = await webLogin(context);
   const profile = await (await context.call('/u/octo')).text();
   const dashboard = await (await context.call('/me', { headers: { cookie } })).text();
-  return { context, cookie, profile, dashboard };
+  async function range(key: string, owner = false) {
+    const path = owner ? '/me' : '/u/octo';
+    return (await context.call(`${path}?range=${key}`, owner ? { headers: { cookie } } : {})).text();
+  }
+  return { context, cookie, profile, dashboard, range };
 }
 
 /** The panel that starts at `opening`, up to the next panel. */
@@ -47,41 +51,45 @@ function panel(page: string, opening: string): string {
   return page.slice(start, end === -1 ? undefined : end);
 }
 
-test('the private overview charts dated tokens and provider shares for the same window', async () => {
-  const { dashboard, profile, context, cookie } = await pages({
+test('the dashboard and profile chart dated tokens and provider shares for the same selected window', async () => {
+  const { dashboard, profile, context, cookie, range } = await pages({
     days: days({ '2026-09-12': { pi: 500 }, '2026-10-20': { codex: 200 }, '2026-11-09': { claude: 50 } }),
     totals: { claude: { scope: 'machine', total: 1000, asOf: '2026-09-01' } },
   });
-  const windows = [...dashboard.matchAll(/<div class="usage-window" data-window="(\d+)">([\s\S]*?)<\/section><\/div>/g)];
-  assert.deepEqual(windows.map(match => Number(match[1])), [7, 30, 60]);
+  const windows = await Promise.all(['7', '30', '90'].map(async size => {
+    const [owner, visitor] = await Promise.all([range(size, true), range(size)]);
+    const body = (html: string) => html.split('<div id="periods">')[1].split('<div class="activity-panels" id="token-mix">')[0];
+    assert.equal(body(owner), body(visitor), 'both reports use the same controls and dates');
+    return body(owner);
+  }));
   for (const [index, expected] of [50, 250, 750].entries()) {
-    const [, size, body] = windows[index];
+    const body = windows[index];
     assert.ok(body.includes(`title="${expected} tokens"`));
-    assert.equal(count(body, /class="plot-slot"/g), Number(size));
+    assert.equal(count(body, /class="plot-slot"/g), [7, 30, 90][index]);
     assert.match(body, /title="2026-11-09 · 50 tokens"/);
   }
   // Each provider beside its color, which is the same one in every window: Codex aqua, Claude Code orange.
   const row = (slot: number, name: string, tokens: string, share: string) =>
     `<td><i style="background:var(--s${slot})"></i>${name}</td><td class="num" title="${tokens} tokens">${tokens}</td><td class="num"><strong>${share}</strong></td>`;
-  assert.ok(windows[1][2].includes(row(3, `${mark('codex')}Codex`, '200', '80.0%')));
-  assert.ok(windows[1][2].includes(row(2, `${mark('claude')}Claude Code`, '50', '20.0%')));
-  assert.ok(windows[0][2].includes(row(2, `${mark('claude')}Claude Code`, '50', '100.0%')));
-  assert.match(windows[1][2], /-50.0%<\/strong> vs prior 30 days/, 'compares dated tokens across adjacent windows');
-  assert.doesNotMatch(windows[0][2], /vs prior 7 days/, 'a missing baseline has no percent change');
-  assert.doesNotMatch(windows[1][2], /Pi<\/td>/);
+  assert.ok(windows[1].includes(row(3, `${mark('codex')}Codex`, '200', '80.0%')));
+  assert.ok(windows[1].includes(row(2, `${mark('claude')}Claude Code`, '50', '20.0%')));
+  assert.ok(windows[0].includes(row(2, `${mark('claude')}Claude Code`, '50', '100.0%')));
+  assert.match(await range('30', true), /Missing history/, 'the earlier range begins before recorded history');
+  assert.match(await range('7'), /New activity/, 'a zero baseline has no percentage');
+  assert.doesNotMatch(windows[1], /Pi<\/td>/);
   // Every tool logged the same model, so each window names one model for all its tokens.
-  for (const [index, expected] of ['50', '250', '750'].entries()) assert.ok(windows[index][2].includes(row(1, 'm', expected, '100.0%')), `${expected} tokens of the model`);
-  assert.ok(windows[2][2].includes(row(4, `${mark('pi')}Pi`, '500', '66.7%')), 'a tool with no color of its own takes the first free one');
+  for (const [index, expected] of ['50', '250', '750'].entries()) assert.ok(windows[index].includes(row(1, 'm', expected, '100.0%')), `${expected} tokens of the model`);
+  assert.ok(windows[2].includes(row(4, `${mark('pi')}Pi`, '500', '66.7%')), 'a tool with no color of its own takes the first free one');
   // A day's bar is split by provider, and the chart names each color it uses.
-  assert.match(windows[1][2], /title="2026-11-09 · 50 tokens"><i class="plot-bar" style="height:25\.00%"><b style="flex-grow:100\.00;background:var\(--s2\)"><\/b><\/i>/);
-  assert.match(windows[1][2], /<ul aria-label="Providers"><li><i style="background:var\(--s2\)"><\/i>Claude Code<\/li><li><i style="background:var\(--s3\)"><\/i>Codex<\/li><\/ul>/);
-  assert.match(windows[1][2], /title="2026-11-08 · 0 tokens"><\/span>/, 'a day without usage has no bar');
-  assert.doesNotMatch(dashboard, / aria-pressed=/, 'the switch to models is offered once the scripts that work it run');
+  assert.match(windows[1], /title="2026-11-09 · 50 tokens"><i class="plot-bar" style="height:25\.00%"><b style="flex-grow:100\.00;background:var\(--s2\)"><\/b><\/i>/);
+  assert.match(windows[1], /<ul aria-label="Providers"><li><i style="background:var\(--s2\)"><\/i>Claude Code<\/li><li><i style="background:var\(--s3\)"><\/i>Codex<\/li><\/ul>/);
+  assert.match(windows[1], /title="2026-11-08 · 0 tokens"><\/span>/, 'a day without usage has no bar');
+  assert.doesNotMatch(windows[1], / aria-pressed=/, 'the switch to models is offered once the scripts that work it run');
   assert.ok(dashboard.includes('title="1,750"'), 'undated usage still counts in lifetime');
   assert.doesNotMatch(profile, /dashboard\.js|me\/report\.svg|usage-window/);
-  // The public profile draws the same daily chart, once, for the longest window.
-  const chart = panel(profile, '<section class="trend-card" aria-label="Daily token usage, last 60 days">');
-  assert.equal(count(chart, /class="plot-slot"/g), 60);
+  // Both pages default to a 30-day view.
+  const chart = panel(profile, '<section class="trend-card" aria-label="Daily token usage, 2026-10-11 – 2026-11-09">');
+  assert.equal(count(chart, /class="plot-slot"/g), 30);
   assert.match(chart, /title="2026-11-09 · 50 tokens"/);
   assert.equal(count(profile, /class="trend-card"/g), 1);
   await context.call('/me/visibility', webPost(cookie, 'public=0'));
@@ -94,7 +102,7 @@ test('the private overview charts dated tokens and provider shares for the same 
 });
 
 const calendarOf = (page: string) => panel(page, '<section class="panel panes" role="group" aria-label="AI usage calendar">');
-const periodsOf = (page: string) => panel(page, '<section class="panel panes" id="periods"');
+const periodsOf = (page: string) => page.split('<div id="periods">')[1].split('<div id="token-chart">')[0];
 const panesOf = (section: string) => section.split('<div class="pane">').slice(1);
 const count = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length;
 
@@ -178,15 +186,15 @@ test('before scripts run, a day with usage says its total in a title, with its p
     assert.equal(count(grid, /role="img" aria-label="\d{4}-\d\d-\d\d · [\d,]+ tokens"/g), 3);
     assert.match(recent, /<span class="day" data-date="2026-11-08"><\/span>/, 'a day without usage has nothing to say');
     assert.doesNotMatch(recent, /2025-11-09/, 'the day before the 53 weeks begin');
-    assert.match(recent, /<p class="muted">2025-11-10 – 2026-11-09 · 290 tokens on 3 days<\/p>/);
+    assert.match(recent, /<p class="muted">2025-11-10 – 2026-11-09 · Asia\/Seoul · 290 tokens on 3 days<\/p>/);
 
     // The calendar years show the same days, with their totals.
     assert.match(thisYear, /<span class="day" data-level="4" data-date="2026-11-09" title="2026-11-09 · 200 tokens" role="img" aria-label="2026-11-09 · 200 tokens"><\/span>/);
-    assert.match(thisYear, /2026-01-01 – 2026-11-09 · 250 tokens on 2 days/);
+    assert.match(thisYear, /2026-01-01 – 2026-11-09 · Asia\/Seoul · 250 tokens on 2 days/);
     assert.equal(count(thisYear, /class="day" (data-level="\d" )?data-date=/g), 313, 'the year in progress stops at today');
     assert.match(lastYear, /<span class="day" data-level="4" data-date="2025-11-09" title="2025-11-09 · 30 tokens" role="img" aria-label="2025-11-09 · 30 tokens"><\/span>/, 'a day the 53 weeks no longer reach');
     assert.match(lastYear, /<span class="day" data-level="4" data-date="2025-11-10" title="2025-11-10 · 40 tokens" role="img" aria-label="2025-11-10 · 40 tokens"><\/span>/);
-    assert.match(lastYear, /2025-01-01 – 2025-12-31 · 70 tokens on 2 days/);
+    assert.match(lastYear, /2025-01-01 – 2025-12-31 · Asia\/Seoul · 70 tokens on 2 days/);
     // Nothing in the calendar is a stop for the Tab key until the scripts make the days answer to the arrow keys.
     assert.doesNotMatch(calendar, /<button|popover|tabindex/i);
   }
@@ -207,9 +215,9 @@ test('a day that is pointed at shows its total, then its providers and its model
   assert.deepEqual(rows, [
     'Providers', '3 Codex 1.5k 75%', '4 Pi 500 25%',
     // A model's share is of the tokens a model is named for, which the note below gives.
-    'Models', '1 gpt-6-astra 1.2k 75%', '2 kimi 300 19%', '0 Other models 100 6.3%',
+    'Models', '1 gpt-6-astra 1.2k 60%', '2 kimi 300 15%', '0 Other models 100 5.0%', '0 Model unknown 400 20%',
   ]);
-  assert.match(tip, /<p class="tip-note">Models from synced logs: 1\.6k tokens<\/p>/);
+  assert.match(tip, /Model unknown/);
   assert.match(tip, /^<div class="tip" aria-hidden="true"/, 'a screen reader hears the day as a sentence instead');
 
   const empty = renderToStaticMarkup(createElement(DayTip, { date: '2026-11-08', day: undefined, anchor: { left: 0, right: 0, top: 0, bottom: 0 } }));
@@ -268,7 +276,7 @@ test('a day’s details name five providers and five models, and add up the rest
   assert.deepEqual(rows, [
     '1 tool0 70', '2 tool1 60', '3 tool2 50', '4 tool3 40', '5 tool4 30', '0 Other providers 30',
     // One model past the fifth keeps its name: a row that adds up one name would only hide it.
-    '1 model0 60', '2 model1 50', '3 model2 40', '4 model3 30', '5 model4 20', '6 model5 10',
+    '1 model0 60', '2 model1 50', '3 model2 40', '4 model3 30', '5 model4 20', '6 model5 10', '0 Model unknown 70',
   ]);
 });
 
@@ -282,10 +290,10 @@ test('a screen reader hears everything a day’s details show, as one sentence',
   // The details are hidden from it, so the sentence has their tokens and shares, models too.
   assert.equal(
     sentence('2026-11-09', days.get('2026-11-09')),
-    'Mon, Nov 9, 2026: 2,000 tokens. Providers: Codex 1.5k, 75%; Pi 500, 25%. Models, named for 1.6k of them: gpt-6-astra 1.2k, 75%; kimi 300, 19%; Other models 100, 6.3%.',
+    'Mon, Nov 9, 2026: 2,000 tokens. Providers: Codex 1.5k, 75%; Pi 500, 25%. Models: gpt-6-astra 1.2k, 60%; kimi 300, 15%; Other models 100, 5.0%; Model unknown 400, 20%.',
   );
   assert.equal(sentence('2026-11-08', days.get('2026-11-08')), 'Sun, Nov 8, 2026: 400 tokens. Providers: Pi 400, 100%. Models: kimi 400, 100%.');
-  assert.equal(sentence('2026-11-07', days.get('2026-11-07')), 'Sat, Nov 7, 2026: 500 tokens. Providers: Codex 500, 100%. No model named.');
+  assert.equal(sentence('2026-11-07', days.get('2026-11-07')), 'Sat, Nov 7, 2026: 500 tokens. Providers: Codex 500, 100%. Models: Model unknown 500, 100%.');
   assert.equal(sentence('2026-11-06', days.get('2026-11-06')), 'Fri, Nov 6, 2026: no usage.');
 });
 
@@ -305,8 +313,8 @@ test('a day’s bar by model keeps each color’s own tokens, and leaves pale wh
   ] };
   const days = indexDays(data);
   const bar = (date: string, by: 'providers' | 'models') => segments(days.get(date), by).map((part) => [part.label, part.slot, part.tokens]);
-  assert.deepEqual(bar('2026-11-08', 'models'), [['gpt-6-astra', 1, 100], ['kimi', 2, 300], ['No model named', -1, 600]], 'in the profile’s order, not the day’s');
-  assert.deepEqual(bar('2026-11-09', 'models'), [['No model named', -1, 500]], 'a day only a tool’s own figure covers');
+  assert.deepEqual(bar('2026-11-08', 'models'), [['gpt-6-astra', 1, 100], ['kimi', 2, 300], ['Model unknown', -1, 600]], 'in the profile’s order, not the day’s');
+  assert.deepEqual(bar('2026-11-09', 'models'), [['Model unknown', -1, 500]], 'a day only a tool’s own figure covers');
   assert.deepEqual(bar('2026-11-08', 'providers'), [['Codex', 3, 1000]], 'providers always add up to the day');
   assert.deepEqual(segments(undefined, 'models'), []);
 });
@@ -323,8 +331,8 @@ test('the calendar switches between the last 12 months and the years with radio 
     [['recent', 'Last 12 months', 'Last 12 months'], ['2026', '2026', '2026'], ['2025', '2025', '2025'], ['2024', '2024', '2024'], ['2023', '2023', '2023']]);
   assert.equal(panesOf(calendar).length, 5);
   assert.equal(count(calendar, /<p class="scale" aria-hidden="true"><small>Less<\/small>/g), 5);
-  assert.equal(count(periodsOf(profile), /<input type="radio" (?:id="period-[^"]+" )?name="period"/g), 5);
-  // Neither panel may hold more panes than the stylesheet has rules for.
+  assert.equal(count(periodsOf(profile), /href="\?range=[^"]+#periods"/g), 7);
+  // The calendar may not hold more panes than the stylesheet has rules for.
   for (const index of [1, 2, 3, 4, 5]) {
     assert.ok(STYLE.includes(`.panes > input:nth-of-type(${index}):checked ~ .pane:nth-of-type(${index})`));
     assert.ok(STYLE.includes(`.panes > input:nth-of-type(${index}):checked ~ .panel-head label:nth-of-type(${index})`));
@@ -385,19 +393,19 @@ test('each period splits its tokens by provider and by model, and says how many 
 
   assert.deepEqual([last7.total, last7.named], [300, 200]);
   assert.deepEqual(rows(last7.providers), [['claude', 150, 0.5], ['codex', 120, 0.4], ['amp', 30, 0.1]]);
-  assert.deepEqual(rows(last7.models), [['sonnet', 100, 0.5], ['opus', 80, 0.4], ['gpt', 20, 0.1]], 'shares of the tokens a model is named for');
+  assert.deepEqual(rows(last7.models), [['sonnet', 100, 0.333], ['opus', 80, 0.267], ['gpt', 20, 0.067], ['Model unknown', 100, 0.333]], 'shares of all tokens');
   assert.deepEqual(last7.top, { tool: 'claude', share: 0.5 });
   assert.deepEqual(rows(last30.providers), rows(last7.providers), 'October 1 is before the last 30 days');
 
   // Lifetime takes each tool's own total, and each model's, which reach back before the dated days.
   assert.equal(lifetime.total, 5780);
   assert.deepEqual(rows(lifetime.providers), [['codex', 5000, 0.865], ['claude', 750, 0.13], ['amp', 30, 0.005]]);
-  assert.deepEqual(rows(lifetime.models), [['opus', 680, 0.618], ['gpt', 320, 0.291], ['sonnet', 100, 0.091]]);
+  assert.deepEqual(rows(lifetime.models), [['opus', 680, 0.118], ['gpt', 320, 0.055], ['sonnet', 100, 0.017], ['Model unknown', 4680, 0.81]]);
   assert.equal(lifetime.named, 1100);
 });
 
 test('the periods show their providers and models in colors that hold from one period to the next', async () => {
-  const { profile, dashboard } = await pages({
+  const { range } = await pages({
     days: {
       '2026-10-01': { 'codex/gpt': [900, 0, 0, 0, 1] },
       '2026-11-09': { 'claude/opus': [60, 0, 0, 0, 1], 'pi/kimi': [40, 0, 0, 0, 1] },
@@ -414,15 +422,16 @@ test('the periods show their providers and models in colors that hold from one p
       rows: [...part.matchAll(/<tr><td><i style="background:var\(--s(\d)\)"><\/i>(?:<svg[^>]*><use[^>]*\/><\/svg>)?([^<]+)<\/td><td class="num" title="([^"]+)">([^<]+)<\/td><td class="num"><strong>([^<]+)<\/strong><\/td><\/tr>/g)].map((match) => match.slice(1)),
     };
   };
-  for (const page of [profile, dashboard]) {
-    const [lifetime, , last7] = panesOf(periodsOf(page));
+  for (const owner of [false, true]) {
+    const lifetime = periodsOf(await range('all', owner));
+    const last7 = periodsOf(await range('7', owner));
     const providers = breakdown(lifetime, 'By provider');
     assert.equal(providers.bar, 'Codex 96.8%, Claude Code 1.9%, Pi 1.3%');
     assert.deepEqual(providers.segments, [['96.77', '3', 'Codex · 96.8% · 3,000 tokens'], ['1.94', '2', 'Claude Code · 1.9% · 60 tokens'], ['1.29', '4', 'Pi · 1.3% · 40 tokens']]);
     // Each part is named beside its color, so the colors are never the only way to tell them apart.
     assert.deepEqual(providers.rows, [['3', 'Codex', '3,000 tokens', '3k', '96.8%'], ['2', 'Claude Code', '60 tokens', '60', '1.9%'], ['4', 'Pi', '40 tokens', '40', '1.3%']]);
-    assert.deepEqual(breakdown(lifetime, 'By model').rows, [['1', 'gpt', '900 tokens', '900', '90.0%'], ['2', 'opus', '60 tokens', '60', '6.0%'], ['3', 'kimi', '40 tokens', '40', '4.0%']]);
-    assert.match(lifetime, /Models are named for 1k of these 3\.1k tokens: only logged responses say which model answered\./);
+    assert.deepEqual(breakdown(lifetime, 'By model').rows, [['1', 'gpt', '900 tokens', '900', '29.0%'], ['2', 'opus', '60 tokens', '60', '1.9%'], ['3', 'kimi', '40 tokens', '40', '1.3%'], ['0', 'Model unknown', '2,100 tokens', '2.1k', '67.7%']]);
+    assert.match(lifetime, /Models are named for 1k of these 3\.1k tokens. The rest are missing model details\./);
 
     // The week has no Codex, and Claude Code, Pi and their models keep the colors they have for the lifetime.
     assert.deepEqual(breakdown(last7, 'By provider').rows, [['2', 'Claude Code', '60 tokens', '60', '60.0%'], ['4', 'Pi', '40 tokens', '40', '40.0%']]);
@@ -445,7 +454,7 @@ test('three tools keep one color on every profile, the rest take the free ones i
 test('names without a color of their own are shown together, as one gray part', async () => {
   const many = Object.fromEntries(Array.from({ length: 10 }, (_, index): [string, UsageTuple] => [`claude/model-${index}`, [100 - index, 0, 0, 0, 1]]));
   const { profile } = await pages({ days: { '2026-11-09': many } });
-  const [lifetime] = panesOf(periodsOf(profile));
+  const lifetime = periodsOf(profile);
   assert.match(lifetime, /<td><i style="background:var\(--s8\)"><\/i>model-7<\/td>/);
   assert.match(lifetime, /<td><i style="background:var\(--s0\)"><\/i>2 other models<\/td><td class="num" title="183 tokens">183<\/td>/);
   // The two the gray row adds up are each listed below it, so every model used can be read.
@@ -458,11 +467,12 @@ test('names without a color of their own are shown together, as one gray part', 
 test('a period names its largest models even when they have no color, as a model that is new has none', async () => {
   // Eight older models hold the eight colors. This week was two newer ones and a little of an old one.
   const old = Object.fromEntries(Array.from({ length: 8 }, (_, index): [string, UsageTuple] => [`claude/old-${index}`, [1000 - index, 0, 0, 0, 1]]));
-  const { profile } = await pages({ days: {
+  const { range } = await pages({ days: {
     '2026-09-01': old,
     '2026-11-08': { 'claude/brand-new': [600, 0, 0, 0, 1], 'claude/second-new': [300, 0, 0, 0, 1], 'claude/old-7': [100, 0, 0, 0, 1] },
   } });
-  const [lifetime, , last7] = panesOf(periodsOf(profile));
+  const lifetime = periodsOf(await range('all'));
+  const last7 = periodsOf(await range('7'));
   const models = (pane: string) => [...pane.slice(pane.indexOf('<h3>By model</h3>')).matchAll(/<td><i style="background:var\(--s(\d)\)"><\/i>([^<]+)<\/td><td class="num" title="[^"]+">([^<]+)<\/td>/g)].map(([, slot, name, tokens]) => [slot, name, tokens].join(' '));
   assert.deepEqual(models(last7), ['0 brand-new 600', '0 second-new 300', '1 old-7 100'], 'named, in gray, ahead of a model that has a color');
   // Lifetime has ten names: the eight with colors, and the two without, which are added up.
@@ -472,15 +482,15 @@ test('a period names its largest models even when they have no color, as a model
 test('a period whose logs name more tokens than it counted says why', () => {
   const note = (total: number, named: number) => modelNote({ total, named, models: [{ key: 'gpt', tokens: named, share: 1 }] });
   assert.equal(note(1000, 1000), null);
-  assert.equal(note(1000, 400), 'Models are named for 400 of these 1k tokens: only logged responses say which model answered.');
+  assert.equal(note(1000, 400), 'Models are named for 400 of these 1k tokens. The rest are missing model details.');
   // A tool’s own figure put a logged response outside the period, or counted less than its logs hold.
-  assert.equal(note(300, 900), 'Logged responses name models for 900 tokens, more than the 300 counted in this period: a tool’s own daily figures can put a response on a neighbouring day.');
+  assert.equal(note(300, 900), 'Logged responses name models for 900 tokens, more than the 300 counted in this period. A tool’s own daily figures can put a response on a neighbouring day.');
   assert.match(note(0, 500) ?? '', /^Logged responses name models for 500 tokens, more than the 0 counted/);
   assert.equal(modelNote({ total: 1000, named: 0, models: [] }), null, 'no models, nothing to explain');
 
   // A day says the same aloud, without calling more than its total a part of it.
   const data: DayData = { today: '2026-11-09', years: [2026], ...KEYS, days: [['2026-11-08', 300, [0, 300], [0, 900]]] };
-  assert.equal(sentence('2026-11-08', indexDays(data).get('2026-11-08')), 'Sun, Nov 8, 2026: 300 tokens. Providers: Codex 300, 100%. Models, from logs of 900 tokens: gpt-6-astra 900, 100%.');
+  assert.equal(sentence('2026-11-08', indexDays(data).get('2026-11-08')), 'Sun, Nov 8, 2026: 300 tokens. Providers: Codex 300, 100%. Models · share of logged tokens: gpt-6-astra 900, 100%.');
 });
 
 test('a long name wraps in the chart’s key, and a day scrolled to stays clear of the weekday labels', () => {
@@ -499,31 +509,34 @@ test('periods follow the profile’s date across New Year and a leap day', () =>
     null,
     { start: '2026-12-04', end: '2027-01-02', days: 30 }, { start: '2026-12-27', end: '2027-01-02', days: 7 },
     { start: '2027-01-01', end: '2027-01-02', days: 2 }, { start: '2026-12-01', end: '2026-12-31', days: 31 },
+    { start: '2026-10-05', end: '2027-01-02', days: 90 }, { start: '2026-01-03', end: '2027-01-02', days: 365 },
   ]);
   assert.deepEqual(ranges('2028-03-01T05:00:00Z').slice(3), [
     { start: '2028-03-01', end: '2028-03-01', days: 1 }, { start: '2028-02-01', end: '2028-02-29', days: 29 },
+    { start: '2027-12-03', end: '2028-03-01', days: 90 }, { start: '2027-03-02', end: '2028-03-01', days: 366 },
   ]);
 });
 
 test('the period tiles show each number on the public and the private page', async () => {
-  const { profile, dashboard } = await pages(KNOWN);
+  const { range } = await pages(KNOWN);
   const tiles = (pane: string) => [...pane.matchAll(/<div class="figure"><span>([^<]+)<\/span><strong>([^<]*)<\/strong><span>([^<]*)<\/span><\/div>/g)].map((match) => match.slice(1));
-  for (const page of [profile, dashboard]) {
-    const periods = periodsOf(page);
-    assert.deepEqual([...periods.matchAll(/<label for="period-([^"]+)" data-label="[^"]+">([^<]+)<\/label>/g)].map((match) => match.slice(1)),
-      [['all', 'Lifetime'], ['30', 'Last 30 days'], ['7', 'Last 7 days'], ['month', 'This month'], ['last-month', 'Last month']]);
-    // React writes the name after the id, and `checked=""`.
-    assert.match(periods, /<input type="radio" (?:name="period" id="period-all"|id="period-all" name="period") checked(?:="")?\/?>/);
-    const [lifetime, last30, last7, month, lastMonth] = panesOf(periods);
+  for (const owner of [true, false]) {
+    const [lifetime, last30, last7, month, lastMonth] = await Promise.all(
+      ['all', '30', '7', 'month', 'last-month'].map(async key => periodsOf(await range(key, owner))),
+    );
+    assert.deepEqual([...lifetime.matchAll(/<a href="\?range=([^"]+)#periods"[^>]*>([^<]+)<\/a>/g)].map(match => match.slice(1)),
+      [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['year', 'One year'], ['month', 'This month'], ['last-month', 'Last month'], ['all', 'Lifetime']]);
+    assert.match(lifetime, /<a href="\?range=all#periods" aria-current="page">Lifetime/);
+    assert.match(last30, /<input type="date"[^>]*name="from"/);
     assert.deepEqual(tiles(lifetime), [
-      ['Tokens', '16.7k', '16,684'], ['Active days', '10', 'since 2026-09-30'], ['Most used provider', 'Claude Code', '96.1% of tokens'],
+      ['Tokens', '16.7k', '16,684 · 5,000 undated'], ['Active days', '10', 'since 2026-09-30'], ['Most used provider', 'Claude Code', '96.1% of tokens'],
       ['Busiest day', '2026-11-10', '10k tokens'],
     ]);
-    assert.match(lifetime, /Includes 5k tokens from before a tool’s daily records begin\./);
+    assert.match(lifetime, /Undated usage counts only toward lifetime totals\./);
     assert.deepEqual(tiles(last30), [
       ['Tokens', '182', ''], ['Active days', '6', 'of 30 days'], ['Most used provider', 'Pi', '58.8% of tokens'], ['Busiest day', '2026-10-31', '100 tokens'],
     ]);
-    assert.match(last30, /<p class="muted">2026-10-11 – 2026-11-09<\/p>/);
+    assert.match(last30, /<p class="muted">2026-10-11 – 2026-11-09 · Asia\/Seoul. Ranking windows use UTC.<\/p>/);
     assert.deepEqual(tiles(last7), [
       ['Tokens', '50', ''], ['Active days', '2', 'of 7 days'], ['Most used provider', 'Codex', '80.0% of tokens'], ['Busiest day', '2026-11-03', '40 tokens'],
     ]);
@@ -533,7 +546,7 @@ test('the period tiles show each number on the public and the private page', asy
     assert.deepEqual(tiles(lastMonth), [
       ['Tokens', '1.1k', '1,123'], ['Active days', '4', 'of 31 days'], ['Most used provider', 'Claude Code', '90.8% of tokens'], ['Busiest day', '2026-10-10', '1k tokens'],
     ]);
-    assert.match(lastMonth, /<p class="muted">2026-10-01 – 2026-10-31<\/p>/);
+    assert.match(lastMonth, /<p class="muted">2026-10-01 – 2026-10-31 · Asia\/Seoul. Ranking windows use UTC.<\/p>/);
   }
 });
 
@@ -550,17 +563,16 @@ test('usage that is all undated counts for lifetime only', async () => {
     { key: 'cache-read', label: 'Cache reads', tokens: 0, share: 0 }, { key: 'cache-write', label: 'Cache writes', tokens: 0, share: 0 },
   ] });
 
-  const { profile } = await pages(undated);
-  const calendar = panel(profile, '<h2>AI usage calendar</h2>');
-  assert.match(calendar, /2025-11-10 – 2026-11-09 · No dated usage\./);
-  assert.doesNotMatch(calendar, /<input|<button|popover|class="pane"/, 'one view needs no switch, and no day opens');
-  const [first, last30] = panesOf(periodsOf(profile));
-  assert.match(first, /<strong>5k<\/strong><span>5,000<\/span>/);
+  const { profile, range } = await pages(undated);
+  assert.doesNotMatch(profile, /<h2>AI usage calendar|<div class="plot-slots"/, 'no empty charts');
+  const first = periodsOf(profile);
+  const last30 = periodsOf(await range('30'));
+  assert.match(first, /<strong>5k<\/strong><span>5,000 · 5,000 undated<\/span>/);
   assert.match(first, /Most used provider<\/span><strong>Claude Code<\/strong><span>100\.0% of tokens/);
   assert.match(first, /Active days<\/span><strong>0<\/strong><span>No dated usage<\/span>.*Busiest day<\/span><strong>—<\/strong><span>No dated usage<\/span>/);
-  assert.match(first, /Includes 5k tokens from before a tool’s daily records begin\. They have no date, so the calendar and the other periods leave them out\./);
+  assert.match(first, /Undated usage counts only toward lifetime totals. Charts and dated periods exclude it./);
   assert.match(last30, /Tokens<\/span><strong>0<\/strong>.*Active days<\/span><strong>0<\/strong><span>of 30 days<\/span>.*Most used provider<\/span><strong>—<\/strong><span>No usage/);
-  assert.match(profile, /<h2>Token mix<\/h2><p>No tokens with a known breakdown yet\.<\/p>/);
+  assert.match(profile, /Token mix · Lifetime<\/h2><p>No tokens with a known breakdown in this range/);
 });
 
 test('the token mix splits the tokens with a known breakdown, and says how many those are', async () => {
@@ -573,10 +585,10 @@ test('the token mix splits the tokens with a known breakdown, and says how many 
   assert.equal(known, 2000);
   assert.deepEqual(parts.map((part) => [part.key, part.tokens, part.share]), [['input', 700, 0.35], ['output', 450, 0.225], ['cache-read', 800, 0.4], ['cache-write', 50, 0.025]]);
 
-  const { profile, dashboard } = await pages(mixed);
-  for (const page of [profile, dashboard]) {
+  const { range } = await pages(mixed);
+  for (const page of [await range('all'), await range('all', true)]) {
     const mix = panel(page, '<section class="panel mix">');
-    assert.match(mix, /Covers tokens with a known breakdown: 2k of 5k lifetime tokens\./);
+    assert.match(mix, /Shares of the 2,000 tokens with a breakdown out of 5,000 total\./);
     assert.match(mix, /<div class="mix-bar" role="img" aria-label="Input 35\.0%, Output 22\.5%, Cache reads 40\.0%, Cache writes 2\.5%">/);
     assert.deepEqual([...mix.matchAll(/<span style="flex-grow:([\d.]+);background:var\(--([a-z-]+)\)" title="([^"]+)"><\/span>/g)].map((match) => match.slice(1)),
       [['35.00', 'input', 'Input · 35.0%'], ['22.50', 'output', 'Output · 22.5%'], ['40.00', 'cache-read', 'Cache reads · 40.0%'], ['2.50', 'cache-write', 'Cache writes · 2.5%']]);
@@ -605,8 +617,10 @@ test('a profile’s heading says when it joined, and links to its embed code and
   context.setTime('2027-02-03T05:00:00Z');
   const visitor = await (await context.call('/u/octo')).text();
   assert.match(visitor, /<h1>@octo<\/h1><p>Octo &lt;Cat&gt; · Joined Nov 2026<\/p>/);
-  assert.match(visitor, /<a class="button" href="https:\/\/github\.com\/octo" rel="noopener">.*GitHub<\/a><a class="button" href="#embed">Embed<\/a><a class="button" href="https:\/\/x\.com\/intent\/post\?[^"]+" rel="noopener" title="Share on X">Share<\/a><\/div>/);
-  assert.match(visitor, /<div class="panel" id="embed">\s*<h2>Add this to your GitHub profile<\/h2>/);
+  assert.match(visitor, /href="https:\/\/github\.com\/octo" rel="noopener">.*GitHub<\/a>/);
+  assert.match(visitor, /Create your profile[\s\S]*Share on X[\s\S]*Copy link/);
+  assert.match(visitor, /href="#embed">Cards<\/a>/);
+  assert.match(visitor, /id="embed"[^>]*>[\s\S]*<h2>Add this to your GitHub profile<\/h2>/);
   assert.equal(count(visitor, /id="embed"/g), 1);
   const shared = (page: string) => new URL(page.match(/href="(https:\/\/x\.com\/intent\/post\?[^"]+)"/)![1].replaceAll('&amp;', '&')).searchParams;
   assert.deepEqual([...shared(visitor)], [['text', 'octo’s developer stats on oh-my-stats'], ['url', `${ORIGIN}/u/octo`]]);
@@ -645,9 +659,9 @@ test('the public page shows nothing private, and a private profile shows none of
   assert.ok(dashboard.includes(SECRET_NAME), 'the owner sees the machine’s name');
   assert.ok(dashboard.includes(MACHINE_A));
   for (const secret of [SECRET_NAME, MACHINE_A, 'Machine name', 'No matching device']) assert.ok(!profile.includes(secret), secret);
-  for (const title of ['AI usage calendar', 'Usage by period', 'Token mix', 'Provider share of tokens', 'Provider activity']) {
-    assert.ok(profile.includes(`<h2>${title}</h2>`), title);
-    assert.ok(dashboard.includes(`<h2>${title}</h2>`), title);
+  for (const title of ['AI usage calendar', 'Usage by period', 'Token mix', 'Provider share · Last month and this month', 'Provider activity']) {
+    assert.ok(profile.includes(`<h2>${title}`), title);
+    assert.ok(dashboard.includes(`<h2>${title}`), title);
   }
   await context.call('/me/visibility', webPost(cookie, 'public=0'));
   const hidden = await context.call('/u/octo');
@@ -669,16 +683,16 @@ test('trend panels chart logged responses by month, cost at list price, cache re
     return [...list.slice(0, list.indexOf('</ul>')).matchAll(/<li>([^<]*)<\/li>/g)].map((match) => match[1]);
   };
   for (const page of [profile, dashboard]) {
-    assert.deepEqual(said(page, 'Models by month'), [
+    assert.deepEqual(said(page, 'Models by month · Last 12 months'), [
       'Oct 2026: 1k tokens with a model named. claude-opus-5-5 100.0%.',
       'Nov 2026: 1k tokens with a model named. claude-opus-5-5 40.0%, gpt 60.0%.',
     ]);
-    assert.deepEqual(said(page, 'Cost by month'), ['Oct 2026: $1k at list price. claude-opus-5-5 $1k.', 'Nov 2026: $400 at list price. claude-opus-5-5 $400.']);
-    assert.deepEqual(said(page, 'Cache reads by month'), [
+    assert.deepEqual(said(page, 'API-equivalent cost · Last 12 months'), ['Oct 2026: $1k at list price. claude-opus-5-5 $1k.', 'Nov 2026: $400 at list price. claude-opus-5-5 $400.']);
+    assert.deepEqual(said(page, 'Cache hit rate · Last 12 months'), [
       'Oct 2026: 84.2% of 950 input tokens read from cache.',
       'Nov 2026: 30.0% of 1k input tokens read from cache.',
     ]);
-    assert.deepEqual(said(page, 'Tokens by day of the week').filter((line) => !line.includes(' 0 tokens')), [
+    assert.deepEqual(said(page, 'Tokens by day of the week · Lifetime').filter((line) => !line.includes(' 0 tokens')), [
       'Mon: 1k tokens, 50.0% of dated tokens, on 1 active day.',
       'Wed: 1k tokens, 50.0% of dated tokens, on 1 active day.',
     ]);
@@ -687,7 +701,7 @@ test('trend panels chart logged responses by month, cost at list price, cache re
     assert.match(page, /<\/i>gpt<\/td><td class="meter" aria-hidden="true"><span style="--share:42.9%;background:var\(--s2\)"><\/span><\/td><td class="num" title="200 tokens per response, over 3 responses">200<\/td>/);
   }
   // Machines are named for their owner only.
-  assert.deepEqual(said(dashboard, 'Machines by month'), [`Oct 2026: 1k tokens. ${SECRET_NAME} 1k.`, `Nov 2026: 1k tokens. ${SECRET_NAME} 1k.`]);
+  assert.deepEqual(said(dashboard, 'Machines by month · Last 12 months'), [`Oct 2026: 1k tokens. ${SECRET_NAME} 1k.`, `Nov 2026: 1k tokens. ${SECRET_NAME} 1k.`]);
   assert.doesNotMatch(profile, /Machines by month/);
 });
 

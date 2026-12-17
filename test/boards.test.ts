@@ -122,15 +122,15 @@ test('the board by cost shows the cost, the logged tokens and what the estimate 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const html = await response.text();
-  assert.match(html, /<a href="\/rankings\?days=7">By tokens<\/a><a href="\/rankings\?days=7&amp;sort=cost" aria-current="page">By estimated cost<\/a>/);
-  assert.match(html, /<th class="num">Estimated cost<\/th><th class="num wide">Logged tokens<\/th>/);
-  assert.match(html, /Places 1–5<\/h2><p class="muted">\$44 at list prices for 19\.1k logged tokens, from 5 ranked public profiles · You are <strong>#1<\/strong><\/p>/);
-  assert.match(html, /<tr class="me"><td class="rank"><span class="place" data-place="1">1<\/span>[\s\S]*?<b>Octo Cat<\/b><small>@octo<\/small><\/span><\/a><span class="badge">You<\/span><\/td><td class="meter" aria-hidden="true"><span style="[^"]*"><\/span><\/td><td class="num"><strong>\$32<\/strong><small class="narrow">17k tokens<\/small><small>\$32\.00<\/small><\/td><td class="num wide"><strong>17k<\/strong><small>17,000<\/small><\/td><\/tr>/);
+  assert.match(html, /<a href="\/rankings\?days=7">By tokens<\/a><a href="\/rankings\?days=7&amp;sort=cost" aria-current="page">API-equivalent cost<\/a>/);
+  assert.match(html, /<th class="num">API-equivalent cost<\/th><th class="num wide">Logged tokens<\/th>/);
+  assert.match(html, /Places 1–5<\/h2><p class="muted">≥\$44 at list prices for 19\.1k logged tokens, from 5 ranked public profiles · You are <strong>#1<\/strong><\/p>/);
+  assert.match(html, /<tr class="me"><td class="rank"><span class="place" data-place="1">1<\/span>[\s\S]*?<b>Octo Cat<\/b><small>@octo<\/small><\/span><\/a><span class="badge">You<\/span><\/td><td class="meter" aria-hidden="true"><span style="[^"]*"><\/span><\/td><td class="num"><strong>≥\$32<\/strong><small class="narrow">17k tokens<\/small><small>≥\$32\.00<\/small><small class="coverage" title="8,000 priced · 17,000 logged · 17,000 reported">100\.0% logged<br\/>47\.1% of logs priced<\/small><\/td><td class="num wide"><strong>17k<\/strong><small>17,000<\/small><\/td><\/tr>/);
   assert.deepEqual([...html.matchAll(/<span class="place"[^>]*>(\d+)<\/span><\/td><td class="who"><a href="\/u\/([a-z]+)"/g)].map(([, rank, login]) => `${rank} ${login}`),
     ['1 octo', '2 beta', '2 epsilon', '4 gamma', '5 zeta']);
   assert.match(html, /<strong>\$5<\/strong><small class="narrow">1\.3k tokens<\/small><small>\$5\.00<\/small>/);
-  assert.match(html, /<strong>&lt;\$0\.01<\/strong><small class="narrow">1 token<\/small><\/td>/, 'under a cent, the amount itself would read as nothing');
-  assert.match(html, /at public API list prices\. It is not what anyone paid[\s\S]*lower than the cost on a profile’s own page when a tool reports more usage than its logs hold[\s\S]*A model without a list price adds its tokens here, but no cost\./);
+  assert.match(html, /<strong>&lt;\$0\.01<\/strong><small class="narrow">1 token<\/small><small class="coverage"/, 'under a cent, the amount itself would read as nothing');
+  assert.match(html, /API-equivalent cost uses current public API list prices from LiteLLM[\s\S]*lower bound when logs or prices are missing[\s\S]*Subscription bills can differ/);
   assert.match(html, /<b>Eve &lt;img src=x&gt; &amp; co<\/b><small>@epsilon<\/small>/, 'a name is text from GitHub, so it is escaped');
   assert.doesNotMatch(html, /<img src=x>|@delta|@hidden|Hidden One|secret-laptop|local-ai/);
   assert.ok(html.includes(`<nav class="filters" aria-label="Providers"><a href="/rankings?days=7&amp;sort=cost" aria-current="page">All providers</a><a href="/rankings?days=7&amp;provider=kimi-cli&amp;sort=cost">${mark('kimi-cli')}Kimi Code CLI</a><a href="/rankings?days=7&amp;provider=claude&amp;sort=cost">${mark('claude')}Claude Code</a>`));
@@ -144,7 +144,7 @@ test('the board by cost shows the cost, the logged tokens and what the estimate 
 
   const tokens = await (await context.call('/rankings?days=7')).text();
   assert.match(tokens, /@delta<\/a>[\s\S]*<strong>50k<\/strong>/, 'by tokens, usage without a price still ranks');
-  assert.doesNotMatch(tokens, /Estimated cost<\/th>|not what anyone paid/);
+  assert.doesNotMatch(tokens, /API-equivalent cost<\/th>|not what anyone paid/);
 });
 
 /** 205 profiles with 999, 998, ... tokens on one day of the week. The last one is private. */
@@ -209,7 +209,7 @@ test('the board by cost is paged like the board by tokens', async () => {
   const second = await (await context.call('/rankings?days=7&sort=cost&page=2', { headers: { cookie } })).text();
   assert.match(second, /Places 101–200<\/h2><p class="muted">\$1\.8k at list prices for 183k logged tokens, from 204 ranked public profiles · You are <strong>#150<\/strong><\/p>/);
   assert.match(second, /<a class="button" href="\/rankings\?days=7&amp;sort=cost" rel="prev">Previous<\/a><span>101–200 of 204<\/span><a class="button" href="\/rankings\?days=7&amp;sort=cost&amp;page=3" rel="next">Next<\/a>/);
-  assert.match(second, /<tr class="me"><td class="rank"><span class="place">150<\/span>[\s\S]*?<strong>\$9<\/strong><small class="narrow">850 tokens<\/small><small>\$8\.50<\/small><\/td>/);
+  assert.match(second, /<tr class="me"><td class="rank"><span class="place">150<\/span>[\s\S]*?<strong>\$9<\/strong><small class="narrow">850 tokens<\/small><small>\$8\.50<\/small><small class="coverage"[^>]*>100\.0% logged<br\/>100\.0% of logs priced<\/small><\/td>/);
   const first = await (await context.call('/rankings?days=7&sort=cost', { headers: { cookie } })).text();
   assert.match(first, /You are <strong>#150<\/strong>, <a href="\/rankings\?days=7&amp;sort=cost&amp;page=2">on page 2<\/a>/);
   const board = await costBoard(rawDb(context), PRICES, WEEK, { viewerId: '150', page: 3 });
@@ -409,7 +409,7 @@ test('the models board lists priced models only, with the provider that carries 
   const html = await response.text();
   assert.match(html, /<a href="\/rankings\/providers\?days=7">Providers<\/a><a href="\/rankings\/models\?days=7" aria-current="page">Models<\/a><\/nav>/);
   assert.match(html, /Models by active profiles<\/h2><p class="muted">3 priced models · 6k logged tokens · \$38 at list prices<\/p>/);
-  assert.match(html, /<th class="num wide">Active profiles<\/th><th class="num wide">Adoption<\/th><th class="num">Logged tokens<\/th><th class="num wide">Cost at list price<\/th><th class="num wide">Change in profiles<\/th>/);
+  assert.match(html, /<th class="num wide">Active profiles<\/th><th class="num wide">Adoption<\/th><th class="num">Logged tokens<\/th><th class="num wide">API-equivalent cost<\/th><th class="num wide">Change in profiles<\/th>/);
   const row = (name: string) => html.slice(html.indexOf(`<b>${name}</b>`)).split('</tr>')[0];
   assert.match(row('claude-opus-5-5'), /^<b>claude-opus-5-5<\/b><small>96% via Claude Code<\/small><small class="narrow">30 profiles \(75\.0%\) · <span class="up">\+4<\/span><\/small><\/td><td class="meter" aria-hidden="true"><span style="--share:75\.0%"><\/span><\/td><td class="num wide"><strong>30<\/strong><\/td><td class="num wide"><strong>75\.0%<\/strong><\/td><td class="num"><strong>2\.9k<\/strong><small class="narrow">\$29<\/small><small>2,910<\/small><\/td><td class="num wide"><strong>\$29<\/strong><small>\$29\.10<\/small><\/td><td class="num wide"><strong class="up">\+4<\/strong><small>\+15\.4%<\/small><\/td>$/);
   assert.match(row('gpt-5.5-codex'), /^<b>gpt-5\.5-codex<\/b><small>80% via other tools<\/small>[\s\S]*<strong>\$5<\/strong><small>\$5\.00<\/small><\/td><td class="num wide"><strong class="up">\+2<\/strong><\/td>$/, 'no percentage on a base of ten');
@@ -463,7 +463,7 @@ test('the default board reads the usage once, and only the boards that price rea
   };
   assert.deepEqual(await reads('/rankings'), [1, 0, 0], 'by tokens: one ranking read, no logs, no prices');
   assert.deepEqual(await reads('/rankings?days=7&provider=codex&page=2'), [1, 0, 0]);
-  assert.deepEqual(await reads('/rankings?days=7&sort=cost'), [0, 1, 1], 'by cost: one grouped read of the logs, and the prices');
+  assert.deepEqual(await reads('/rankings?days=7&sort=cost'), [1, 1, 1], 'cost compares the grouped logs to the reconciled total and reads prices');
   assert.deepEqual(await reads('/rankings/models?days=7'), [0, 1, 1], 'models and their change come from one read');
   assert.deepEqual(await reads('/rankings/providers?days=7'), [2, 0, 0], 'providers: this period and the one before');
   assert.deepEqual(await reads('/rankings/providers'), [1, 0, 0]);

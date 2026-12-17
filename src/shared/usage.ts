@@ -1,6 +1,6 @@
-import type { TokenMetrics } from './metrics.ts';
+import type { Breakdown, TokenMetrics } from './metrics.ts';
 import { modelTotals, seriesOf, type Series } from './series.ts';
-import { lastDays, lastMonths, MONTHS } from './time.ts';
+import { EARLIEST_USAGE, isCalendarDate, lastDays, lastMonths, MONTHS } from './time.ts';
 
 /**
  * The numbers behind the usage panels of a profile: a year of days, totals by period, and
@@ -14,7 +14,7 @@ const todayOf = (tokens: TokenMetrics) => tokens.daily.at(-1)!.date;
 
 const time = (date: string) => new Date(`${date}T00:00:00Z`).getTime();
 
-const addDays = (date: string, count: number) => new Date(time(date) + count * 86_400_000).toISOString().slice(0, 10);
+export const addDays = (date: string, count: number) => new Date(time(date) + count * 86_400_000).toISOString().slice(0, 10);
 
 /** Monday = 0 ... Sunday = 6 */
 const weekday = (date: string) => (new Date(time(date)).getUTCDay() + 6) % 7;
@@ -163,15 +163,24 @@ export interface UsagePeriod {
   firstDay?: string | null;
   /** Every provider used in the period, most used first. Their tokens add up to `total`. */
   providers: Share[];
-  /**
-   * Every model named in the period, most used first. Only logged responses name a model, so
-   * these add up to `named`, which can fall short of `total`.
-   */
+  /** Shares of the full total, including a separate row for the unknown remainder. */
   models: Share[];
   named: number;
 }
 
 const topOf = ([first]: Share[]): UsagePeriod['top'] => (first ? { tool: first.key, share: first.share } : null);
+
+// Spaces are outside the model ID alphabet, so this label cannot shadow a real model.
+export const UNKNOWN_MODEL = 'Model unknown';
+
+function modelShares(counts: Map<string, number>, total: number) {
+  const named = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  // Logs and provider dates can disagree. Never create a negative remainder
+  // or a percentage above 100%. The view labels the log-only denominator.
+  const models = shares(counts).map(row => ({ ...row, share: row.tokens / Math.max(total, named) }));
+  if (total > named) models.push({ key: UNKNOWN_MODEL, tokens: total - named, share: (total - named) / total });
+  return { models, named };
+}
 
 function summed(days: Day[], modelOnly: TokenMetrics['modelOnly'] = []) {
   const byTool = new Map<string, number>();
@@ -187,8 +196,7 @@ function summed(days: Day[], modelOnly: TokenMetrics['modelOnly'] = []) {
   for (const day of modelOnly) {
     for (const [model, count] of Object.entries(day.byModel)) byModel.set(model, (byModel.get(model) ?? 0) + count);
   }
-  const models = shares(byModel);
-  return { total, busiest, activeDays: days.length, providers: shares(byTool), models, named: models.reduce((sum, row) => sum + row.tokens, 0) };
+  return { total, busiest, activeDays: days.length, providers: shares(byTool), ...modelShares(byModel, total) };
 }
 
 /** The dated days from `start` through `end`, added up. */
@@ -204,37 +212,93 @@ export function usageWindow(tokens: TokenMetrics, size: number): UsagePeriod {
   return usageBetween(tokens, String(size), `Last ${size} days`, addDays(today, 1 - size), today);
 }
 
-/**
- * Lifetime, then four stretches ending today. Lifetime takes each tool's own total, which
- * includes usage from before its daily records begin. The others can only add up dated days.
- */
-export function usagePeriods(tokens: TokenMetrics): UsagePeriod[] {
+function presetPeriod(tokens: TokenMetrics, key: string): UsagePeriod | undefined {
   const today = todayOf(tokens);
-  const [lastMonth, month] = lastMonths(today.slice(0, 7), 2);
-  const between = (key: string, label: string, start: string, end: string) => usageBetween(tokens, key, label, start, end);
-  const all = summed(tokens.dated);
-  // Lifetime takes each tool's and each model's own total, which reach back before their dated days.
-  const providers = shares(tokens.tools.map((row) => [row.tool, row.total]));
-  const models = shares(modelTotals(tokens));
-  return [
-    {
-      key: 'all', label: 'Lifetime', range: null, total: tokens.total, activeDays: all.activeDays,
-      top: topOf(providers), busiest: all.busiest, firstDay: tokens.dated[0]?.date ?? null,
-      providers, models, named: models.reduce((sum, row) => sum + row.tokens, 0),
-    },
-    between('30', 'Last 30 days', addDays(today, -29), today),
-    between('7', 'Last 7 days', addDays(today, -6), today),
-    between('month', 'This month', `${month}-01`, today),
-    between('last-month', 'Last month', `${lastMonth}-01`, addDays(`${month}-01`, -1)),
-  ];
+  if (key === 'all') {
+    // Provider and model figures can reach further back than dated logs.
+    const providers = shares(tokens.tools.map(row => [row.tool, row.total]));
+    return {
+      key, label: 'Lifetime', range: null, total: tokens.total, activeDays: tokens.activeDays,
+      top: topOf(providers), busiest: tokens.peak, firstDay: tokens.firstDay,
+      providers, ...modelShares(new Map(modelTotals(tokens)), tokens.total),
+    };
+  }
+  if (key === '7' || key === '30' || key === '90') return usageWindow(tokens, Number(key));
+  if (key === 'year') {
+    // The previous anniversary of Feb 29 falls at the end of February.
+    const previous = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
+    const start = today.endsWith('-02-29') ? `${previous.slice(0, 4)}-03-01` : addDays(previous, 1);
+    return usageBetween(tokens, key, 'One year', start, today);
+  }
+  const [previous, month] = lastMonths(today.slice(0, 7), 2);
+  if (key === 'month') return usageBetween(tokens, key, 'This month', `${month}-01`, today);
+  if (key === 'last-month') return usageBetween(tokens, key, 'Last month', `${previous}-01`, addDays(`${month}-01`, -1));
+}
+
+/** Keep the original shortcut order for callers that want every summary. */
+export function usagePeriods(tokens: TokenMetrics): UsagePeriod[] {
+  return ['all', '30', '7', 'month', 'last-month', '90', 'year'].map(key => presetPeriod(tokens, key)!);
 }
 
 /** How the tokens with a known breakdown split. Totals a tool reports without one are not in `known`. */
-export function tokenMix(tokens: TokenMetrics) {
+export function tokenMix(tokens: Pick<Breakdown, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>) {
   const counts = [
     ['input', 'Input', tokens.input], ['output', 'Output', tokens.output],
     ['cache-read', 'Cache reads', tokens.cacheRead], ['cache-write', 'Cache writes', tokens.cacheWrite],
   ] as const;
   const known = counts.reduce((sum, [, , count]) => sum + count, 0);
   return { known, parts: counts.map(([key, label, count]) => ({ key, label, tokens: count, share: known ? count / known : 0 })) };
+}
+
+export function breakdownFor(tokens: TokenMetrics, period: UsagePeriod) {
+  const range = period.range;
+  const counts: Breakdown = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0, cost: 0, priced: 0 };
+  if (range) {
+    for (const [date, row] of Object.entries(tokens.breakdowns)) {
+      if (date < range.start || date > range.end) continue;
+      for (const key of Object.keys(counts) as (keyof Breakdown)[]) counts[key] += row[key];
+    }
+  } else {
+    for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'messages', 'cost'] as const) counts[key] = tokens[key];
+    counts.priced = tokens.models.reduce((sum, row) => sum + (row.cost === null ? 0 : row.total), 0);
+  }
+  const missing = new Set(tokens.unpricedModels);
+  const unpriced = period.models.filter(row => missing.has(row.key)).map(row => row.key);
+  const nonCache = counts.input + counts.output;
+  const known = nonCache + counts.cacheRead + counts.cacheWrite;
+  const inputs = known - counts.output;
+  return {
+    ...counts, known, unpriced, nonCache,
+    cacheHitRate: inputs ? counts.cacheRead / inputs : null,
+    cacheReadShare: known ? counts.cacheRead / known : null,
+    perResponse: counts.messages ? known / counts.messages : null,
+  };
+}
+
+export { EARLIEST_USAGE };
+export const RANGE_CHOICES = [
+  ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['year', 'One year'],
+  ['month', 'This month'], ['last-month', 'Last month'], ['all', 'Lifetime'],
+] as const;
+
+function validDay(date: string, today: string) {
+  return isCalendarDate(date) && date >= EARLIEST_USAGE && date <= today;
+}
+
+/** Both profile views use the same shareable URL. Validate inputs before constructing any date arrays. */
+export function selectedPeriod(tokens: TokenMetrics, query: URLSearchParams) {
+  const today = todayOf(tokens);
+  const key = query.get('range') ?? (tokens.dated.length ? '30' : 'all');
+  if (key === 'custom') {
+    const from = query.get('from') ?? '';
+    const to = query.get('to') ?? '';
+    if (validDay(from, today) && validDay(to, today) && from <= to) {
+      return { period: usageBetween(tokens, 'custom', 'Custom dates', from, to), error: null };
+    }
+  }
+  const match = presetPeriod(tokens, key);
+  return {
+    period: match ?? usageWindow(tokens, 30),
+    error: match ? null : `Choose a valid range from ${EARLIEST_USAGE} through ${today}, starting on or before the end date. Showing the last 30 days.`,
+  };
 }
