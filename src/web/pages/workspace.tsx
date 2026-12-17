@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { commas, compact, niceMax, percent } from '../../shared/format.ts';
+import { commas, compact, niceMax } from '../../shared/format.ts';
 import { lastDays } from '../../shared/time.ts';
-import type { DayData } from '../../shared/usage.ts';
+import { UNKNOWN_MODEL, type DayData } from '../../shared/usage.ts';
 import { anchorOf, DayTip, indexDays, sentence, shortDate, useReady, type Anchor, type DayInfo, type DayPart } from '../days.tsx';
 
 /**
@@ -43,6 +43,8 @@ export function WorkspaceSections({ sections }: { sections: WorkspaceSection[] }
       const { section, target } = sectionFor(location.hash, sections);
       // The skip link points at the page's main element; it leaves the chosen section alone.
       if (target?.id === 'main' && currentRef.current !== null) return;
+      const disclosure = target?.closest('details');
+      if (disclosure) disclosure.open = true;
       const detail = scrollToDetail && target && target.id !== section ? target : null;
       if (currentRef.current === section) {
         detail?.scrollIntoView();
@@ -73,7 +75,17 @@ export function WorkspaceSections({ sections }: { sections: WorkspaceSection[] }
 
   return (
     <>
-      <nav className="workspace-nav" aria-label="Dashboard sections">
+      <nav className="workspace-nav" aria-label="Report sections" onKeyDown={event => {
+        const links = Array.from(event.currentTarget.querySelectorAll('a'));
+        const index = links.indexOf(event.target as HTMLAnchorElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1
+          : event.key === 'ArrowRight' ? (index + 1) % links.length
+          : event.key === 'ArrowLeft' ? (index - 1 + links.length) % links.length : null;
+        if (next === null || index < 0) return;
+        event.preventDefault();
+        links[next].focus();
+        links[next].click();
+      }}>
         {sections.map(({ id, label, count }) => (
           <a key={id} href={`#${id}`} aria-current={current === id ? 'location' : undefined} onClick={(event) => choose(event, id)}>
             {label}
@@ -122,7 +134,7 @@ export function segments(day: DayInfo | undefined, by: ColorBy): DayPart[] {
   return [
     ...named,
     ...(rest ? [{ label: by === 'providers' ? 'Other providers' : 'Other models', slot: 0, place: Infinity, tokens: rest }] : []),
-    ...(unnamed > 0 ? [{ label: 'No model named', slot: -1, place: Infinity, tokens: unnamed }] : []),
+    ...(unnamed > 0 ? [{ label: UNKNOWN_MODEL, slot: -1, place: Infinity, tokens: unnamed }] : []),
   ];
 }
 
@@ -131,11 +143,11 @@ export function segments(day: DayInfo | undefined, by: ColorBy): DayPart[] {
  * at a day shows its details. A native slider over the chart does the pointing: it handles
  * dragging, touch, keyboard steps and assistive technology, and a mouse only has to move.
  */
-export function ActivityChart({ data, size }: { data: DayData; size: number }) {
+export function ActivityChart({ data, size, end = data.today, timezone }: { data: DayData; size: number; end?: string; timezone: string }) {
   const ready = useReady();
   const by = useSyncExternalStore(watch, () => colorBy, () => 'providers' as ColorBy);
   const lookup = useMemo(() => indexDays(data), [data]);
-  const dates = useMemo(() => lastDays(data.today, size), [data.today, size]);
+  const dates = useMemo(() => lastDays(end, size), [end, size]);
   const [day, setDay] = useState(size);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const slider = useRef<HTMLInputElement>(null);
@@ -144,9 +156,6 @@ export function ActivityChart({ data, size }: { data: DayData; size: number }) {
   const days = dates.map((date) => lookup.get(date));
   const total = days.reduce((sum, found) => sum + (found?.total ?? 0), 0);
   const max = niceMax(Math.max(2, ...days.map((found) => found?.total ?? 0)));
-  const priorStart = lastDays(data.today, size * 2)[0];
-  const previous = data.days.reduce((sum, [date, count]) => sum + (date >= priorStart && date < dates[0] ? count : 0), 0);
-  const change = previous ? (total - previous) / previous : null;
   const label = (index: number) => `${dates[index]} · ${commas(days[index]?.total ?? 0)} tokens`;
 
   // Every name the period's bars show, in the order they stack.
@@ -184,18 +193,14 @@ export function ActivityChart({ data, size }: { data: DayData; size: number }) {
   }, [shown]);
 
   return (
-    <section className="trend-card" aria-label={`Daily token usage, last ${size} days`}>
+    <section className="trend-card" aria-label={`Daily token usage, ${dates[0]} – ${end}`}>
       <h2>Token activity</h2>
       <div className="trend-total" title={`${commas(total)} tokens`}>{compact(total)} <span>tokens</span></div>
-      <p className="trend-range">
-        {change !== null
-          ? <><strong>{`${change > 0 ? '+' : ''}${percent(change)}`}</strong>{` vs prior ${size} days`}</>
-          : `${shortDate(dates[0])} – ${shortDate(dates[size - 1])}`}
-      </p>
+      <p className="trend-range">{`${dates[0]} – ${end} · ${timezone} · Dated usage`}</p>
       <div className="plot-area">
         <div className="plot-scale" aria-hidden="true"><span>{compact(max)}</span><span>{compact(max / 2)}</span><span>0</span></div>
         <div className="plot">
-          <div className="plot-slots" ref={slots}>
+          <div className="plot-slots" ref={slots} data-dense={size > 60 || undefined}>
             {days.map((found, index) => {
               const stack = segments(found, by);
               const whole = stack.reduce((sum, part) => sum + part.tokens, 0);
@@ -231,7 +236,7 @@ export function ActivityChart({ data, size }: { data: DayData; size: number }) {
           />
         </div>
       </div>
-      <div className="plot-dates" aria-hidden="true"><span>{shortDate(dates[0])}</span><span>{shortDate(dates[Math.floor(size / 2)])}</span><span>{shortDate(dates[size - 1])}</span></div>
+      <div className="plot-dates" aria-hidden="true"><span>{shortDate(dates[0])}</span>{size > 2 ? <span>{shortDate(dates[Math.floor(size / 2)])}</span> : null}{size > 1 ? <span>{shortDate(dates[size - 1])}</span> : null}</div>
       <div className="plot-keys">
         {ready ? (
           <span className="switch" role="group" aria-label="Color the bars by">

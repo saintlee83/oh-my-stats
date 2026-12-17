@@ -73,7 +73,7 @@ function GroupsView({ open, mine, viewer, origin }: GroupsProps) {
   ) : mine.length >= GROUP_LIMITS.joined ? (
     <p className="muted">{`You are in ${GROUP_LIMITS.joined} groups, the most an account can join. Leave one to start another.`}</p>
   ) : (
-    <details className="group-start">
+    <details className="group-start" id="start-group">
       <summary className="button">Start a group</summary>
       <form method="post" action="/groups">
         <p>{`You become its owner and its first member. ${JOIN_NOTE}`}</p>
@@ -102,7 +102,17 @@ function GroupsView({ open, mine, viewer, origin }: GroupsProps) {
       ) : null}
       <section className="panel">
         <div className="panel-head"><h2>Public groups</h2>{open.length ? <p className="muted">{shown}</p> : null}</div>
-        {open.length ? <GroupList groups={open} own={false} /> : <p>No public groups yet.</p>}
+        {open.length ? <GroupList groups={open} own={false} /> : (
+          <>
+            <p>No public groups yet.</p>
+            <aside className="upload-note">
+              <h3>Example group · Weekend builders</h3>
+              <p>Sample data · Last 7 days in UTC</p>
+              <p>Alex · 420k tokens <br />Sam · 315k tokens <br />Jo · 180k tokens</p>
+              <p>Start a group, then open Manage group to copy its invite link. Members see each other’s usernames and period totals, including private profiles.</p>
+            </aside>
+          </>
+        )}
       </section>
     </Layout>
   );
@@ -171,6 +181,7 @@ interface BoardRow {
  */
 function BoardTable({ rows, tokenColumn, ownerId, viewer }: { rows: BoardRow[]; tokenColumn: string; ownerId: string; viewer: UserRow | null }) {
   const most = rows[0]?.tokens ?? 0;
+  const competing = rows.filter(row => row.rank !== null).length > 1;
   return (
     <div className="table">
       <table className="standings group-board">
@@ -183,7 +194,7 @@ function BoardTable({ rows, tokenColumn, ownerId, viewer }: { rows: BoardRow[]; 
             return (
               <tr key={member.id} className={mine ? 'me' : undefined}>
                 <td className="rank">
-                  {rank === null ? <span className="place">—</span> : <span className="place" data-place={rank <= 3 ? rank : undefined}>{rank}</span>}
+                  {rank === null ? <span className="place">—</span> : <span className="place" data-place={competing && rank <= 3 ? rank : undefined}>{rank}</span>}
                 </td>
                 <td className="who">
                   {member.is_public
@@ -377,7 +388,7 @@ function BoardView(page: GroupBoard) {
           ))}
         </nav>
       </div>
-      {period.days === 'all' ? null : <p className="muted">{`${period.start} through ${period.end} · Reporting dates through today in UTC.`}</p>}
+      {period.days === 'all' ? null : <p className="muted">{`${period.start} through ${period.end} · Reporting dates ${period.days === 'last-month' ? '' : 'through today '}in UTC.`}</p>}
       <h2 className="sr">The group in numbers</h2>
       <div className="tiles group-tiles">
         {inside ? (

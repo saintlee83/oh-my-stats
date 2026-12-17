@@ -1,74 +1,22 @@
 import type { GitHubMetrics, Metrics, ProfileMetrics, ProfileStatus, RankMetrics, TokenMetrics, TokenYear } from '../metrics.ts';
 import { clip, commas, compact, costLabel, hours, niceMax, percent, providerName } from '../format.ts';
 import { WEEKDAYS } from '../time.ts';
+import { hasModelName } from '../series.ts';
 import { monthlyRecap, weeklyUsage } from '../insights.ts';
 
-type Palette = Record<
-  'surface' | 'ink' | 'ink2' | 'muted' | 'grid' | 'axis' | 'ramp-low' | 'accent' | 'c1' | 'c2' | 'c3' | 'c4' | 'add' | 'del' | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5',
-  string
->;
-
-/**
- * Every palette is checked for color-vision safety against its own surface:
- * categorical slots keep a fixed order, and magnitude uses one hue whose quietest step
- * still shows on the surface. `accent` is that hue, for a chart of one series. Text
- * clears 4.5:1. Inside an <img> an SVG follows the OS color scheme and has no hover,
- * so every value is also in the text cards, which act as the table view.
- */
-export const THEMES = {
-  /**
-   * GitHub's own backgrounds and grays, so on a GitHub page the image reads as one of its
-   * bordered boxes, and its greens: usage is drawn the way its contribution graph draws a
-   * year. The quietest green is darker than GitHub's, which nearly vanishes on white.
-   * Added and removed are its green and red, which red-green color blindness can't tell
-   * apart, so that chart also says which is which by side and by sign.
-   */
-  github: {
-    light: {
-      surface: '#ffffff', ink: '#1f2328', ink2: '#424a53', muted: '#656d76', grid: '#d0d7de', axis: '#afb8c1', 'ramp-low': '#afb8c1', accent: '#2da44e',
-      c1: '#2a78d6', c2: '#eb6834', c3: '#1baf7a', c4: '#eda100', add: '#1a7f37', del: '#cf222e',
-      h0: '#eaeef2', h1: '#4ac26b', h2: '#2da44e', h3: '#1a7f37', h4: '#116329', h5: '#044f1e',
-    },
-    dark: {
-      surface: '#0d1117', ink: '#e6edf3', ink2: '#c9d1d9', muted: '#8b949e', grid: '#30363d', axis: '#3d444d', 'ramp-low': '#4d5560', accent: '#3fb950',
-      c1: '#3987e5', c2: '#d95926', c3: '#199e70', c4: '#c98500', add: '#3fb950', del: '#f85149',
-      h0: '#21262d', h1: '#0f5323', h2: '#196c2e', h3: '#2ea043', h4: '#3fb950', h5: '#56d364',
-    },
-  },
-  /**
-   * Tokyo Night in dark mode and its Day variant in light mode. Its blue, orange, cyan and
-   * yellow are kept, at the lightness a chart needs; its green is left out, because next
-   * to yellow and orange it can't be told apart with red-green color blindness. Magnitude
-   * is its blue, and added and removed a blue and a red of equal lightness.
-   */
-  'tokyo-night': {
-    light: {
-      surface: '#e1e2e7', ink: '#3760bf', ink2: '#475692', muted: '#596089', grid: '#c4c8da', axis: '#a8aecb', 'ramp-low': '#a1a6c5', accent: '#2e7de9',
-      c1: '#2e7de9', c2: '#b15c00', c3: '#007197', c4: '#a0731c', add: '#2e7de9', del: '#e8155b',
-      h0: '#c4c8da', h1: '#5a9efe', h2: '#3483f0', h3: '#176ad4', h4: '#0053b2', h5: '#013e89',
-    },
-    dark: {
-      surface: '#1a1b26', ink: '#c0caf5', ink2: '#a9b1d6', muted: '#7f86ad', grid: '#292e42', axis: '#3b4261', 'ramp-low': '#4a5175', accent: '#698fe3',
-      c1: '#698fe3', c2: '#d3763b', c3: '#0aa4bc', c4: '#b88841', add: '#698fe3', del: '#e1627b',
-      h0: '#292e42', h1: '#2a4b98', h2: '#4468b8', h3: '#6086d9', h4: '#7da6fb', h5: '#acc7ff',
-    },
-  },
-} satisfies Record<string, { light: Palette; dark: Palette }>;
-
-export type Theme = keyof typeof THEMES;
-export const DEFAULT_THEME: Theme = 'github';
-export const THEME_NAMES = Object.keys(THEMES) as Theme[];
-
-/** Reads a theme name loosely, so "tokyonight" and "Tokyo-Night" work too. Anything else is the default. */
-export function themeNamed(value: string | null): Theme {
-  const wanted = (value ?? '').toLowerCase().replace(/[^a-z]/g, '');
-  return THEME_NAMES.find((name) => name.replace(/-/g, '') === wanted) ?? DEFAULT_THEME;
-}
+import { DEFAULT_THEME, THEMES, type Palette, type Theme } from './themes.ts';
+export { DEFAULT_THEME, THEMES, THEME_NAMES, themeNamed, type Theme } from './themes.ts';
 
 const variables = (palette: Palette) =>
   Object.entries(palette)
     .map(([name, value]) => `--${name}:${value};`)
     .join(' ');
+
+/** Embedded SVG follows its reader. A PNG or an explicit preview uses the chosen mode. */
+export function previewScheme(svg: string, theme: Theme, mode: string | null) {
+  if (mode !== 'light' && mode !== 'dark') return svg;
+  return svg.replace('</style>', `svg { ${variables(THEMES[theme][mode])} }</style>`);
+}
 
 const RULES = `
   text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); }
@@ -533,7 +481,7 @@ function tokensSection(tokens: TokenMetrics, rank: RankMetrics | null = null): S
     ['Total tokens', compact(tokens.total)],
     ...tokens.tools.slice(0, 2).map((row): [string, string] => [clip(providerName(row.tool), 20), compact(row.total)]),
     ['Cache hit rate', percent(tokens.cacheShare, 1)],
-    ['At API list price', listPrice(tokens)],
+    ['API-equivalent cost', listPrice(tokens)],
   ];
   let body = text(0, 14, 'AI token trace', 'h1');
   if (rank?.rank) body += rankPill(rank);
@@ -668,7 +616,8 @@ const tokensSummary = (tokens: TokenMetrics) => `AI token usage: ${compact(token
 
 function weeklySection(tokens: TokenMetrics): Section {
   const week = weeklyUsage(tokens);
-  const change = week.changePercent === null ? 'No tokens in the prior week'
+  const change = week.missingHistory ? (week.previous ? 'Incomplete prior history' : week.total ? 'New activity · prior history unavailable' : 'No reported activity')
+    : week.changePercent === null ? (week.total ? 'New activity' : 'No reported activity')
     : `${week.changePercent >= 0 ? '+' : ''}${week.changePercent.toFixed(1)}% from the prior week`;
   let body = text(0, 22, 'Weekly AI usage', 'h1');
   body += text(0, 68, `${compact(week.total)} tokens`, 'tile-value') + text(0, 91, change, 'note');
@@ -779,7 +728,7 @@ function yearPrice(tokens: TokenMetrics, year: TokenYear): string {
 /** A model reached through two tools is one model here. Most used first. */
 function yearModels(year: TokenYear): [model: string, total: number][] {
   const totals = new Map<string, number>();
-  for (const { model, total } of year.models) totals.set(model, (totals.get(model) ?? 0) + total);
+  for (const { model, total } of year.models) if (hasModelName(model)) totals.set(model, (totals.get(model) ?? 0) + total);
   return [...totals].filter(([, total]) => total > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
@@ -801,7 +750,7 @@ function yearOverview(tokens: TokenMetrics, year: TokenYear, days: TokenMetrics[
     ['Longest streak', commas(year.bestStreak), year.bestStreak === 1 ? 'day' : 'days in a row'],
     ['Busiest day', compact(year.peak?.total ?? 0), year.peak ? `on ${year.peak.date}` : ''],
     ['Responses', logged ? compact(year.messages) : 'n/a', logged ? 'in synced logs' : 'no synced logs'],
-    ['At API list price', price, price === 'n/a' ? 'no known price' : price.startsWith('≥') ? 'a minimum' : 'not what was paid'],
+    ['API-equivalent cost', price, price === 'n/a' ? 'no known price' : price.startsWith('≥') ? 'a minimum' : 'at list price'],
   ];
   const [first, last] = [days[0].date, days[days.length - 1].date];
   let body = text(0, 22, `${year.year} in review`, 'h1');
@@ -832,7 +781,7 @@ function yearModelsPanel(year: TokenYear, width: number): Section {
       + barRight(nameWidth, y, size, 14, 'accent', `${model}: ${commas(total)} tokens`)
       + text(nameWidth + size + 6, y + 12, `${compact(total)} · ${percent(total / logged, 0)}`, 'value');
   });
-  const note = `By tokens in synced logs, of ${models.length === 1 ? '1 model' : `${commas(models.length)} models`}`;
+  const note = `Share of known-model logs · ${compact(logged)} logged vs ${compact(year.total)} reported tokens`;
   return { height: 50 + rows.length * 26, body: body + text(0, 32, note, 'note') + bars.join('') };
 }
 
@@ -886,7 +835,7 @@ function yearReview(metrics: Metrics, wanted: number | null): { heading: string;
   const drawn = reviewYear(metrics, wanted);
   const year = tokens?.years.find((row) => row.year === drawn);
   if (!tokens || !year) return null;
-  const days = tokens.dated.filter((day) => Number(day.date.slice(0, 4)) === year.year);
+  const days = tokens.dated.filter((day) => Number(day.date.slice(0, 4)) === year.year && day.date <= metrics.generatedDate);
   const onGitHub = github?.years.find((row) => row.year === year.year);
   const gap = 48;
   const leftWidth = Math.round((INNER - gap) * 0.58);
@@ -894,6 +843,7 @@ function yearReview(metrics: Metrics, wanted: number | null): { heading: string;
   const providers = yearProvidersPanel(year, INNER - gap - leftWidth);
   const sections = [
     yearOverview(tokens, year, days),
+    ...(metrics.generatedDate < `${year.year}-12-31` ? [{ body: text(0, 10, `Year to date · ${year.year}-01-01 – ${metrics.generatedDate} · ${metrics.timezone}`, 'note'), height: 16 }] : []),
     { height: Math.max(models.height, providers.height), body: `${models.body}<g transform="translate(${leftWidth + gap} 0)">${providers.body}</g>` },
     ...(onGitHub ? [yearGitHub(onGitHub)] : []),
     yearCalendar(year, days, metrics.generatedDate),
@@ -902,7 +852,7 @@ function yearReview(metrics: Metrics, wanted: number | null): { heading: string;
     `${compact(year.total)} AI tokens on ${dayCount(year.activeDays)}, longest streak ${dayCount(year.bestStreak)}`,
     ...(year.peak ? [`Busiest day ${year.peak.date}, ${compact(year.peak.total)} tokens`] : []),
     ...(year.models.length ? [`${commas(year.messages)} responses in synced logs`] : []),
-    `At API list price ${yearPrice(tokens, year)}`,
+    `API-equivalent cost ${yearPrice(tokens, year)}`,
     `Top models: ${yearModels(year).slice(0, 3).map(([model, total]) => `${model} ${compact(total)}`).join(', ') || 'none logged'}`,
     `Providers: ${yearProviders(year).map((item) => `${item.label} ${percent(item.share, 0)}`).join(', ')}`,
     ...(onGitHub ? [`On GitHub: ${commas(onGitHub.calendar)} contributions, ${commas(onGitHub.commits)} commits, ${commas(onGitHub.pulls)} pull requests, ${commas(onGitHub.reviews)} reviews, ${commas(onGitHub.issues)} issues`] : []),
@@ -999,26 +949,38 @@ export function availableComponents(metrics: Metrics): { key: ComponentKey; labe
  * One part of the dashboard. Without its data, it says so rather than leaving a broken image.
  * `year` asks the year in review for a year; `reviewYear` says which one is drawn.
  */
-export function renderComponent(metrics: Metrics, key: ComponentKey, theme: Theme = DEFAULT_THEME, year: number | null = null): string {
+function drawComponent(metrics: Metrics, key: ComponentKey, year: number | null) {
   const component = COMPONENTS[key];
   const heading = `oh-my-stats: ${component.label}`;
   const review = component.source === 'year' ? yearReview(metrics, year) : null;
-  if (review) return frame(theme, `oh-my-stats: ${review.heading}`, review.summary, review.sections, null);
+  if (review) return { ...review, heading: `oh-my-stats: ${review.heading}` };
   // The profile and the token trace draw the rank, so they say it in words too.
   const ranked = key === 'profile' || key === 'tokens' ? rankSummary(metrics.rank) : '';
   if (component.source === 'profile' || (component.source === 'recap' && hasMonthlyRecap(metrics))) {
-    return frame(theme, heading, component.summary(metrics) + ranked, [component.draw(metrics)], null);
+    return { heading, summary: component.summary(metrics) + ranked, sections: [component.draw(metrics)] };
   }
   if (component.source === 'tokens' && metrics.tokens) {
-    return frame(theme, heading, component.summary(metrics.tokens) + ranked, [component.draw(metrics.tokens, metrics.rank)], null);
+    return { heading, summary: component.summary(metrics.tokens) + ranked, sections: [component.draw(metrics.tokens, metrics.rank)] };
   }
   if (component.source === 'github' && metrics.github) {
-    return frame(theme, heading, component.summary(metrics.github), [component.draw(metrics.github, metrics.timezone)], null);
+    return { heading, summary: component.summary(metrics.github), sections: [component.draw(metrics.github, metrics.timezone)] };
   }
   const message = component.source === 'tokens' ? 'No AI token usage yet.'
     : component.source === 'year' ? 'No dated AI token usage yet.'
     : component.source === 'recap' ? 'No records for the previous calendar month.' : 'No GitHub stats yet.';
-  return frame(theme, heading, message, [{ height: 36, body: text(0, 14, component.label, 'h1') + text(0, 32, message, 'note') }], null);
+  return { heading, summary: message, sections: [{ height: 36, body: text(0, 14, component.label, 'h1') + text(0, 32, message, 'note') }] };
+}
+
+export function renderComponent(metrics: Metrics, key: ComponentKey, theme: Theme = DEFAULT_THEME, year: number | null = null): string {
+  const { heading, summary, sections } = drawComponent(metrics, key, year);
+  return frame(theme, heading, summary, sections, null);
+}
+
+/** Only selected parts are drawn or described. The order in the link is the reading order. */
+export function renderReadme(metrics: Metrics, keys: ComponentKey[], theme: Theme): string {
+  const parts = keys.map(key => drawComponent(metrics, key, null));
+  return frame(theme, `Developer stats for @${metrics.profile.login}`, parts.map(part => part.summary).join(' '),
+    parts.flatMap(part => part.sections), `oh-my-stats · @${metrics.profile.login} · ${metrics.generatedDate} · ${metrics.timezone}`);
 }
 
 export function renderDashboard(metrics: Metrics, theme: Theme = DEFAULT_THEME): string {

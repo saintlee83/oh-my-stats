@@ -124,6 +124,9 @@ pub fn login(server: Option<&str>, name: Option<&str>, use_gh: bool) -> Result<(
     let token = reply.get("token").and_then(Value::as_str).context("the server returned no token")?;
     let user = reply.pointer("/user/login").and_then(Value::as_str).unwrap_or("?").to_string();
 
+    if config.server.as_ref() != Some(&server) || config.login.as_ref() != Some(&user) {
+        config.github_activity = Some(false);
+    }
     config.server = Some(server.clone());
     config.token = Some(token.to_string());
     config.login = Some(user.clone());
@@ -133,8 +136,16 @@ pub fn login(server: Option<&str>, name: Option<&str>, use_gh: bool) -> Result<(
     Store::open(&state_dir()?.join("agent.db"))?.reset_sync()?;
 
     println!("\nSigned in as @{user}, on {} ({}).", machine.name, machine.platform);
-    println!("Next: `oms sync` to send your usage now, then `oms service install` to keep it running.");
-    println!("Your profile stays private until you run `oms publish`.");
+    println!("Your code and prompts stay on your machine. Run `oms preview` to inspect usage totals, machine metadata and timezone.");
+    println!("Run `oms sync` now, then open {server}/me. Optional: `oms service install` reads logs every 5 minutes and uploads every {} minutes (daily by default).", config.upload_interval_secs() / 60);
+    if reply.pointer("/user/public").and_then(Value::as_bool) == Some(true) {
+        println!("Your existing profile is public. New usage will be public too.");
+    } else {
+        println!("Sync keeps your profile private. Members of groups you join see your username and period totals.");
+    }
+    if config.github_activity != Some(false) {
+        println!("Repository activity and public GitHub profile fields may also sync on this machine.");
+    }
     github::print_setup_hint(&config);
     Ok(())
 }

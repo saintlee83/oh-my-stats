@@ -1,49 +1,50 @@
-import type { CSSProperties, ReactNode } from 'react';
-import { commas, compact, percent, providerName, shareOf } from '../shared/format.ts';
+import type { CSSProperties } from 'react';
+import { commas, compact, costLabel, percent, providerName, shareOf } from '../shared/format.ts';
 import { providerMix } from '../shared/insights.ts';
 import type { TokenMetrics } from '../shared/metrics.ts';
 import { seriesOf, type Series } from '../shared/series.ts';
-import { DAY_MODELS, dayData, tokenMix, usagePeriods, type DayData, type Share, type UsagePeriod } from '../shared/usage.ts';
+import { addDays, breakdownFor, DAY_MODELS, EARLIEST_USAGE, RANGE_CHOICES, type selectedPeriod, tokenMix, UNKNOWN_MODEL, type DayData, type Share, type UsagePeriod } from '../shared/usage.ts';
 import type { Part } from '../server/pages.ts';
+import type { ImageArea } from '../shared/embed.ts';
+import { CardBuilder } from './cards.tsx';
 import { ProviderLabel } from './common.tsx';
 import { UsageCalendar } from './days.tsx';
-import { TabbedPanel } from './panes.tsx';
-import { TrendPanels } from './trends.tsx';
+import { ActivityChart } from './pages/workspace.tsx';
+import { MonthlyActivity, TrendPanels } from './trends.tsx';
 
 /** The panels the public profile and the private dashboard share: usage over time, the token mix, and how to embed a profile. */
 
 /** Every tool these panels mark, for the page's `Layout` `icons`. */
 export const activityIcons = (tokens: TokenMetrics | null) => (tokens ? tokens.tools.map(({ tool }) => tool) : []);
 
-/**
- * The whole dashboard as one image, then each part on its own for a README that wants only
- * some, then the two small images for one that has no room for either.
- */
-export function EmbedCode({ url, parts }: { url: string; parts: Part[] }) {
-  const dashboard = <pre><code>{`![Developer stats](${url}/dashboard.svg)`}</code></pre>;
-  if (parts.length === 0) return dashboard;
-  // A blank line puts each image in its own paragraph, so GitHub spaces them evenly.
-  const lines = parts.map((part) => `![${part.label}](${url}/components/${part.key}.svg)`).join('\n\n');
-  const small = `![Developer stats](${url}/card.svg)\n\n![Token ranking](${url}/ranking.svg)\n\n![Token rank](${url}/rank-badge.svg)\n\n![AI tokens](${url}/badge.svg)`;
+export function EmbedCode({ login, origin, area, parts }: { login: string; origin: string; area: ImageArea; parts: Part[] }) {
+  const url = `${origin}/u/${encodeURIComponent(login)}`;
   return (
     <>
-      {dashboard}
-      <p>Or pick the parts you want, in any order:</p>
-      <pre><code>{lines}</code></pre>
-      <p>For a smaller embed, choose a stats card, a token ranking card, or a badge.</p>
-      <pre><code>{small}</code></pre>
-      <p className="muted">The card adds a calendar of the last 26 weeks with <code>?graph=1</code>. The badge shows another figure with <code>?metric=cost</code>, <code>rank</code>, <code>contributions</code> or <code>streak</code>.</p>
-      <p className="muted">For Tokyo Night colors, add <code>?theme=tokyo-night</code> to any image address. The badge keeps its own colors.</p>
+      <CardBuilder login={login} origin={origin} area={area} parts={parts} />
+      {area === 'public' ? (
+        <details className="image-links">
+          <summary>Individual SVGs, small cards and badges</summary>
+          <ul>
+            <li><a href={`${url}/dashboard.svg`}>Full dashboard</a></li>
+            {parts.map(part => <li key={part.key}><a href={`${url}/components/${part.key}.svg`}>{part.label}</a></li>)}
+            <li><a href={`${url}/card.svg`}>Small card</a> · <a href={`${url}/card.svg?graph=1`}>With calendar</a></li>
+            <li><a href={`${url}/ranking.svg`}>Token ranking</a> · <a href={`${url}/rank-badge.svg`}>Rank badge</a> · <a href={`${url}/badge.svg`}>Token badge</a></li>
+          </ul>
+        </details>
+      ) : null}
     </>
   );
 }
 
-export function ProviderActivity({ tokens }: { tokens: TokenMetrics | null }) {
+function ProviderActivity({ tokens, timezone }: { tokens: TokenMetrics | null; timezone: string }) {
   if (!tokens) return null;
+  const end = tokens.daily.at(-1)!.date;
   return (
     <section className="panel">
-      <h2>Provider activity</h2>
-      <div className="table">
+      <h2>Provider activity · 7 and 30 days</h2>
+      <p className="muted">{`${timezone} · ${addDays(end, -6)} – ${end} vs ${addDays(end, -13)} – ${addDays(end, -7)}. Last 30 days from ${addDays(end, -29)} to ${end}.`}</p>
+      <div className="table" role="region" aria-label="Provider activity table" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -94,7 +95,7 @@ function shareRows(rows: Share[], series: Series[], kind: 'providers' | 'models'
   const known = new Map(series.map((item) => [item.key, item]));
   const row = ({ key, tokens, share }: Share): ShareRow =>
     ({ key, label: known.get(key)?.label ?? key, slot: known.get(key)?.slot ?? 0, tokens, share, icon: kind === 'providers' ? key : undefined });
-  const named = rows.filter(({ key }, index) => index < DAY_MODELS || known.get(key)?.slot);
+  const named = rows.filter(({ key }, index) => index < DAY_MODELS || known.get(key)?.slot || key === UNKNOWN_MODEL);
   const others = rows.filter((item) => !named.includes(item));
   // One name left over keeps its row: adding it up would only hide it.
   if (others.length < 2) return { parts: rows.map(row), others: [] };
@@ -155,10 +156,10 @@ export function ShareBreakdown({ title, kind, rows, series, note, empty }: {
 
 /** Says when the models listed cover less than the period's tokens, and why. */
 export function modelNote({ total, named, models }: Pick<UsagePeriod, 'total' | 'named' | 'models'>): string | null {
-  if (!models.length) return null;
-  if (named < total * 0.995) return `Models are named for ${compact(named)} of these ${compact(total)} tokens: only logged responses say which model answered.`;
+  if (!models.length || !named) return null;
+  if (named < total) return `Models are named for ${compact(named)} of these ${compact(total)} tokens. The rest are missing model details.`;
   // A tool's own daily figures can put a logged response on the day before or after its log does.
-  if (named > total * 1.005) return `Logged responses name models for ${compact(named)} tokens, more than the ${compact(total)} counted in this period: a tool’s own daily figures can put a response on a neighbouring day.`;
+  if (named > total) return `Logged responses name models for ${compact(named)} tokens, more than the ${compact(total)} counted in this period. A tool’s own daily figures can put a response on a neighbouring day.`;
   return null;
 }
 
@@ -167,12 +168,12 @@ function Breakdowns({ period, series }: { period: UsagePeriod; series: { provide
   return (
     <div className="breakdowns">
       <ShareBreakdown title="By provider" kind="providers" rows={period.providers} series={series.providers} empty="No usage in this period." />
-      <ShareBreakdown title="By model" kind="models" rows={period.models} series={series.models} note={modelNote(period)} empty={period.total ? 'No synced log names a model for this period.' : 'No usage in this period.'} />
+      <ShareBreakdown title={period.named > period.total ? "By model · Share of known-model logs only" : "By model"} kind="models" rows={period.models} series={series.models} note={modelNote(period)} empty={period.total ? 'No synced log names a model for this period.' : 'No usage in this period.'} />
     </div>
   );
 }
 
-function PeriodPane({ period, undated, series }: { period: UsagePeriod; undated: number; series: { providers: Series[]; models: Series[] } }) {
+function PeriodPane({ period, tokens, timezone, series }: { period: UsagePeriod; tokens: TokenMetrics; timezone: string; series: { providers: Series[]; models: Series[] } }) {
   const figure = (label: string, value: string, detail: string) => (
     <div className="figure" key={label}>
       <span>{label}</span>
@@ -185,21 +186,20 @@ function PeriodPane({ period, undated, series }: { period: UsagePeriod; undated:
   const { range, top, busiest, firstDay } = period;
   // Lifetime has no number of days to be active out of, so it says when its days began.
   const outOf = range ? `of ${dayCount(range.days)}${period.key === 'month' ? ' so far' : ''}` : firstDay ? `since ${firstDay}` : 'No dated usage';
-  const note = range
-    ? `${range.start} – ${range.end}`
-    : undated > 0
-      ? `Includes ${compact(undated)} tokens from before a tool’s daily records begin. They have no date, so the calendar and the other periods leave them out.`
-      : 'Everything counted so far.';
+  const undated = tokens.undated;
+  const last = tokens.dated.at(-1)?.date;
+  const note = range ? `${range.start} – ${range.end}` : firstDay ? `Dated activity from ${firstDay} to ${last}` : 'No dated activity';
   return (
     <>
+      <p className="muted">{note} · {timezone}. Ranking windows use UTC.</p>
       <div className="figures">
-        {figure('Tokens', short, short === exact ? '' : exact)}
+        {figure('Tokens', short, [short === exact ? '' : exact, !range && undated ? `${commas(undated)} undated` : ''].filter(Boolean).join(' · '))}
         {figure('Active days', commas(period.activeDays), outOf)}
         {figure('Most used provider', top ? providerName(top.tool) : '—', top ? `${percent(top.share)} of tokens` : 'No usage')}
         {figure('Busiest day', busiest?.date ?? '—', busiest ? `${compact(busiest.total)} tokens` : 'No dated usage')}
       </div>
+      {!range && undated ? <p className="muted">Undated usage counts only toward lifetime totals. Charts and dated periods exclude it.</p> : null}
       <Breakdowns period={period} series={series} />
-      <p className="muted">{note}</p>
     </>
   );
 }
@@ -207,20 +207,20 @@ function PeriodPane({ period, undated, series }: { period: UsagePeriod; undated:
 const swatch = (key: string): CSSProperties => ({ background: `var(--${key})` });
 
 /** A thin bar for the split at a glance, above a table that names each part and gives its figures. */
-function TokenMixPanel({ tokens }: { tokens: TokenMetrics }) {
+function TokenMixPanel({ tokens, period }: { tokens: ReturnType<typeof breakdownFor>; period: UsagePeriod }) {
   const { known, parts } = tokenMix(tokens);
   if (!known) {
     return (
       <section className="panel">
-        <h2>Token mix</h2>
-        <p>No tokens with a known breakdown yet.</p>
+        <h2>Token mix · {period.label}</h2>
+        <p>No tokens with a known breakdown in this range.</p>
       </section>
     );
   }
   return (
     <section className="panel mix">
-      <h2>Token mix</h2>
-      <p className="muted">{`Covers tokens with a known breakdown: ${compact(known)} of ${compact(tokens.total)} lifetime tokens.`}</p>
+      <h2>Token mix · {period.label}</h2>
+      <p className="muted">{known > period.total ? `Shares of ${commas(known)} logged tokens. Provider dates differ.` : `Shares of the ${commas(known)} tokens with a breakdown out of ${commas(period.total)} total.`}</p>
       <div className="mix-bar" role="img" aria-label={parts.map((part) => `${part.label} ${percent(part.share)}`).join(', ')}>
         {parts.filter((part) => part.tokens > 0).map(({ key, label, share }) => (
           <span key={key} style={{ flexGrow: (share * 100).toFixed(2), ...swatch(key) }} title={`${label} · ${percent(share)}`}></span>
@@ -240,33 +240,100 @@ function TokenMixPanel({ tokens }: { tokens: TokenMetrics }) {
           </tbody>
         </table>
       </div>
+      <p className="muted"><strong>{commas(tokens.nonCache)} non-cache tokens</strong> · Input plus output.</p>
+      <p className="muted">Cache-read share is {percent(tokens.cacheReadShare!)} of all four known counts. Cache hit rate is {tokens.cacheHitRate === null ? 'unavailable' : percent(tokens.cacheHitRate)} of input, cache reads and cache writes combined.</p>
     </section>
   );
 }
 
-/**
- * The calendar, the periods with their providers and models, the token mix and each provider's
- * share from month to month. `days` is what the calendar is drawn from, when the page has
- * worked it out already. `children` go under the calendar.
- */
-export function ActivityPanels({ tokens, days, children }: { tokens: TokenMetrics | null; days?: DayData; children?: ReactNode }) {
-  if (!tokens) return null;
-  const series = seriesOf(tokens);
-  const periods = usagePeriods(tokens).map((period) => ({ key: period.key, label: period.label, body: <PeriodPane period={period} undated={tokens.undated} series={series} /> }));
+function CostPanel({ period, values }: { period: UsagePeriod; values: ReturnType<typeof breakdownFor> }) {
+  const { known, cost, priced, unpriced } = values;
+  const partial = priced < known || known < period.total;
+  return (
+    <section className="panel cost-panel">
+      <h2>API-equivalent cost · {period.label}</h2>
+      <strong>{priced ? costLabel(cost, true, partial) : 'No priced usage'}</strong>
+      <p>{commas(priced)} priced tokens {known > period.total ? `of ${commas(known)} in logs` : `of ${commas(period.total)} total`}.</p>
+      {unpriced.length ? <p>Missing prices for {unpriced.join(', ')}.</p> : null}
+      {known > period.named ? <p>{commas(known - period.named)} tokens have counts but no model name.</p> : null}
+      {period.total > known ? <p>{commas(period.total - known)} tokens have no known model or breakdown.</p> : null}
+      <p className="muted">Uses current LiteLLM public API list prices in USD, including for past usage. Missing cache prices use the input rate. Subscription bills may differ. A ≥ marks a lower bound.</p>
+      <a href="/how-we-count#cost">How we count cost</a>
+    </section>
+  );
+}
+
+export function RangePicker({ period, today, target = 'periods', lifetime = true }: { period: UsagePeriod; today: string; target?: string; lifetime?: boolean }) {
+  const custom = period.key === 'custom';
+  return (
+    <div className="range-picker">
+      <nav className="segments" aria-label="Usage range">
+        {RANGE_CHOICES.filter(([key]) => lifetime || key !== 'all').map(([key, label]) => (
+          <a key={key} href={`?range=${key}#${target}`} aria-current={key === period.key ? 'page' : undefined}>{label}</a>
+        ))}
+      </nav>
+      <details open={custom}>
+        <summary>Custom dates</summary>
+        <form method="get" action={`#${target}`} className="inline">
+          <input type="hidden" name="range" value="custom" />
+          <label>From <input type="date" name="from" min={EARLIEST_USAGE} max={today} defaultValue={period.range?.start ?? addDays(today, -29)} required /></label>
+          <label>To <input type="date" name="to" min={EARLIEST_USAGE} max={today} defaultValue={period.range?.end ?? today} required /></label>
+          <button>Apply dates</button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
+interface ActivityProps {
+  tokens: TokenMetrics;
+  days: DayData;
+  timezone: string;
+}
+
+export function UsageExplorer({ tokens, days, timezone, selection }: ActivityProps & { selection: ReturnType<typeof selectedPeriod> }) {
+  const { period, error } = selection;
+  const values = breakdownFor(tokens, period);
+  const { range } = period;
+  const first = range?.start ?? tokens.dated[0]?.date;
+  const last = range?.end ?? tokens.dated.at(-1)?.date;
+  const size = first && last ? (Date.parse(last) - Date.parse(first)) / 86_400_000 + 1 : 0;
+  return (
+    <div id="periods">
+      <section className="panel">
+        <h2>Usage by period · {period.label}</h2>
+        <RangePicker today={days.today} period={period} />
+        {error ? <p role="alert">{error}</p> : null}
+        <PeriodPane period={period} tokens={tokens} timezone={timezone} series={seriesOf(tokens)} />
+      </section>
+      <div id="token-chart">
+        {size && period.activeDays ? size <= 90
+          ? <ActivityChart data={days} size={size} end={last} timezone={timezone} />
+          : <MonthlyActivity tokens={tokens} first={first!} last={last!} timezone={timezone} />
+          : <p className="muted">No dated usage in this period.</p>}
+      </div>
+      <div className="activity-panels" id="token-mix">
+        <TokenMixPanel tokens={values} period={period} />
+        <CostPanel period={period} values={values} />
+      </div>
+    </div>
+  );
+}
+
+/** These comparisons have their own windows, independent of the range above. */
+export function ActivityPanels({ tokens, days, timezone }: ActivityProps) {
   const mix = providerMix(tokens);
   const shareLabel = (value: number | null) => (value === null ? '—' : percent(value));
   return (
     <>
-      <UsageCalendar data={days ?? dayData(tokens)} />
-      {children}
-      <TabbedPanel name="period" title="Usage by period" panes={periods} id="periods" />
+      <UsageCalendar data={days} timezone={timezone} />
       <div className="activity-panels">
-        <TokenMixPanel tokens={tokens} />
+        <ProviderActivity tokens={tokens} timezone={timezone} />
         <section className="panel">
-          <h2>Provider share of tokens</h2>
-          <p className="muted">{`Previous month and month to date through ${mix.today}.`}</p>
+          <h2>Provider share · Last month and this month</h2>
+          <p className="muted">{`${mix.previousMonth}-01 – ${addDays(mix.today.slice(0, 7) + "-01", -1)} vs ${mix.today.slice(0, 7)}-01 – ${mix.today} · ${timezone}.`}</p>
           {mix.rows.length ? (
-            <div className="table">
+            <div className="table" role="region" aria-label="Monthly provider shares" tabIndex={0}>
               <table>
                 <thead><tr><th>Provider</th><th className="num">{mix.previousMonth}</th><th className="num">{mix.today.slice(0, 7)}</th><th className="num">Change</th></tr></thead>
                 <tbody>
@@ -289,7 +356,7 @@ export function ActivityPanels({ tokens, days, children }: { tokens: TokenMetric
           )}
         </section>
       </div>
-      <TrendPanels tokens={tokens} />
+      <TrendPanels tokens={tokens} timezone={timezone} />
     </>
   );
 }

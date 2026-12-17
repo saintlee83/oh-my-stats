@@ -1,19 +1,22 @@
 import type { GitHubMetrics, Metrics } from '../shared/metrics.ts';
 import { weeklyUsage } from '../shared/insights.ts';
+import { sampleReport } from '../shared/demo.ts';
 import { manualProfileFromForm, manualProfileFromJson, manualProfileJson, profileOf } from '../shared/profile.ts';
 import { BADGE_METRICS, badgeFor, badgeMetricNamed, DEFAULT_BADGE_METRIC, rankBadgeFor, renderBadge, renderRankBadge, type BadgeMetric } from '../shared/render/badge.ts';
 import { buildCards, cardContent, type Card } from '../shared/render/cards.ts';
 import { previewData, renderPreview } from '../shared/render/preview.ts';
 import { renderSmallCard } from '../shared/render/small-card.ts';
 import { renderRankingCard } from '../shared/render/ranking-card.ts';
+import { recaps, renderWrapped } from '../shared/render/wrapped.ts';
 import {
   availableComponents,
   COMPONENT_KEYS,
   DEFAULT_THEME,
   isComponentKey,
+  previewScheme,
   renderComponent,
   renderDashboard,
-  THEME_NAMES,
+  renderReadme,
   themeNamed,
   type Theme,
 } from '../shared/render/svg.ts';
@@ -42,6 +45,7 @@ import {
   loadGitHubStats,
   loadUsage,
   OverQuota,
+  recordSyncIssue,
   renameMachine,
   renewSession,
   saveGitHubStats,
@@ -57,6 +61,7 @@ import {
   type UserRow,
 } from './db.ts';
 import { groupPost } from './grouproutes.ts';
+import { groupsOf } from './groups.ts';
 import { errorPage, REPO_URL, type LandingBoard } from './pages.ts';
 import { personalRankings, publicRankings, rankBoard, rankingPeriod, recentRankingDays } from './rankings.ts';
 import { crawlerFile, publicLogins, robotsTxt, sitemapXml } from './reading.ts';
@@ -93,7 +98,11 @@ const AGENT_SESSION_RENEW_DAYS = 150;
 const MAX_MACHINES_PER_ACCOUNT = 50;
 const MAX_USAGE_BYTES = 2_000_000;
 const MAX_GITHUB_BYTES = 256_000;
-export const PUBLIC_CACHE = 'public, max-age=300';
+const CACHE_SECONDS = 300;
+export const PUBLIC_CACHE = `public, max-age=${CACHE_SECONDS}`;
+const CACHED_AT = 'x-oms-cached-at';
+// Keep the bounded set of legacy cache keys. Custom combinations are rendered on demand.
+const CACHED_THEMES: Theme[] = ['github', 'tokyo-night'];
 const CARD_KEYS = ['contributions', 'rhythm', 'languages', 'churn', 'tokens', 'coauthors', 'pulse'];
 /** Each release ships its own install scripts, so a script always matches the files it downloads. */
 export const LATEST_RELEASE = `${REPO_URL}/releases/latest/download`;
@@ -292,6 +301,32 @@ const publicKey = (request: Request) => {
   return new Request(themed(key, theme));
 };
 
+/** Expiration is measured from the original render, even if an edge retains a
+ * copy longer or a browser requests it near the end of the five-minute window. */
+function keepPublic(key: Request, response: Response, deps: Deps) {
+  if (!deps.cache) return;
+  const copy = new Response(response.body, response);
+  copy.headers.set(CACHED_AT, String(deps.now().getTime()));
+  deps.waitUntil(deps.cache.put(key, copy));
+}
+
+export function keepPublicData(key: Request, data: unknown, deps: Deps) {
+  keepPublic(key, Response.json(data, { headers: { 'cache-control': PUBLIC_CACHE } }), deps);
+}
+
+export async function publicCopy(key: Request, deps: Deps): Promise<Response | null> {
+  const hit = await deps.cache?.match(key);
+  if (!hit) return null;
+  const stamped = hit.headers.get(CACHED_AT);
+  if (!stamped) return null;
+  const age = Math.ceil((deps.now().getTime() - Number(stamped)) / 1000);
+  if (!Number.isFinite(age) || age < 0 || age >= CACHE_SECONDS) return null;
+  const response = new Response(hit.body, hit);
+  response.headers.delete(CACHED_AT);
+  response.headers.set('cache-control', `public, max-age=${CACHE_SECONDS - age}`);
+  return response;
+}
+
 /**
  * Drawing a dashboard is the most expensive thing this service does, so public pages come
  * from the edge cache. Only pages with data are cached, so publishing and a first upload
@@ -301,17 +336,13 @@ const publicKey = (request: Request) => {
  */
 async function cachedPublic(request: Request, deps: Deps, render: () => Promise<Response>): Promise<Response> {
   const key = publicKey(request);
-  const hit = await deps.cache?.match(key);
-  if (hit) {
-    // Cloudflare raises the lifetime on what it stores to the zone's browser setting, which
-    // would keep a page in browsers for hours after it was made private.
-    const response = new Response(hit.body, hit);
-    response.headers.set('cache-control', PUBLIC_CACHE);
-    return response;
-  }
+  const cacheable = CACHED_THEMES.includes(themeNamed(new URL(key.url).searchParams.get('theme')));
+  const hit = cacheable && await publicCopy(key, deps);
+  if (hit) return hit;
   if (deps.allow && !(await deps.allow('public', `${clientIp(request)}:${new URL(request.url).pathname.toLowerCase()}`))) return tooMany();
   const response = await render();
-  if (deps.cache && response.headers.get('cache-control') === PUBLIC_CACHE) deps.waitUntil(deps.cache.put(key, response.clone()));
+  if (!cacheable) response.headers.set('cache-control', 'no-store');
+  else if (deps.cache && response.headers.get('cache-control') === PUBLIC_CACHE) keepPublic(key, response.clone(), deps);
   return response;
 }
 
@@ -320,13 +351,33 @@ const LANDING_LEADERS = 5;
  * Where a location keeps what the landing page shows of the rankings. No page is served from here.
  * The name changes when the kept shape does, so a newer page never reads an older board.
  */
-const landingBoardKey = (origin: string) => new Request(`${origin}/cache/landing-board-2`);
+const landingBoardKey = (origin: string) => new Request(`${origin}/cache/landing-board-3`);
+
+/** Choose a public report with both sources, independent of rank. Cache only the figures shown. */
+async function reportPreview(deps: Deps): Promise<LandingBoard['preview']> {
+  const now = deps.now();
+  const user = await deps.db.prepare(`SELECT u.id, u.login, u.timezone FROM users u
+    JOIN github_stats g ON g.user_id = u.id
+    WHERE u.is_public = 1 AND (EXISTS (SELECT 1 FROM usage_daily WHERE user_id = u.id)
+      OR EXISTS (SELECT 1 FROM tool_totals WHERE user_id = u.id))
+    ORDER BY g.collected_at DESC, u.id LIMIT 1`).first<Pick<UserRow, 'id' | 'login' | 'timezone'>>();
+  const [usage, snapshot] = user ? await Promise.all([loadUsage(deps.db, user.id), loadGitHubStats(deps.db, user.id)]) : [[], null];
+  const tokens = user && computeTokens(usage, {}, user.timezone, now, null);
+  const report = tokens && snapshot && user ? { tokens, github: snapshot.metrics, timezone: user.timezone, login: user.login } : { ...sampleReport(now), login: null };
+  const { activity, thisYear } = report.github!;
+  return {
+    login: report.login, timezone: report.timezone, days: weeklyUsage(report.tokens!).days,
+    contributions: activity?.weekly ?? thisYear.calendar,
+    period: activity ? `7 days to ${activity.through} · ${activity.timezone}` : String(thisYear.year),
+    commits: thisYear.commits, pulls: thisYear.pulls, year: thisYear.year,
+  };
+}
 
 /**
  * Where a location keeps what a public profile page shows to signed-out visitors, so the
  * dashboard isn't drawn again for each of them. No page is served from here.
  */
-export const profilePageKey = (origin: string, login: string) => new Request(`${origin}/cache/profile-page-3/${login.toLowerCase()}`);
+export const profilePageKey = (origin: string, login: string) => new Request(`${origin}/cache/profile-page-4/${login.toLowerCase()}`);
 
 /**
  * The top of the public rankings, for the landing page. Ranking every profile is too much
@@ -334,18 +385,17 @@ export const profilePageKey = (origin: string, login: string) => new Request(`${
  */
 export async function landingBoard(origin: string, deps: Deps): Promise<LandingBoard> {
   const key = landingBoardKey(origin);
-  const kept = await deps.cache?.match(key);
+  const kept = await publicCopy(key, deps);
   if (kept) return kept.json();
   const ranked = await rankBoard(deps.db, rankingPeriod('all', deps.now()), { kind: 'public' });
   const board: LandingBoard = {
+    preview: await reportPreview(deps),
     leaders: ranked.users.slice(0, LANDING_LEADERS).map(({ rank, label, tokens }) => ({ rank, label, tokens })),
     participants: ranked.position.participants,
     tokens: ranked.tokens,
   };
   // An empty board isn't kept, so the first published profile shows at once.
-  if (deps.cache && board.leaders.length) {
-    deps.waitUntil(deps.cache.put(key, new Response(JSON.stringify(board), { headers: { 'content-type': 'application/json', 'cache-control': PUBLIC_CACHE } })));
-  }
+  if (deps.cache && board.leaders.length) keepPublicData(key, board, deps);
   return board;
 }
 
@@ -372,8 +422,8 @@ async function purgeProfile(request: Request, deps: Deps, login: string): Promis
     `${base}/${PREVIEW_IMAGE}`,
     `${base}/rank-badge.svg`,
     ...BADGE_METRICS.map((metric) => badgeAddress(`${base}/badge.svg`, metric)),
-    ...THEME_NAMES.flatMap((theme) => [false, true].map((graph) => cardAddress(`${base}/card.svg`, theme, graph))),
-    ...images.flatMap((image) => THEME_NAMES.map((theme) => themed(image, theme))),
+    ...CACHED_THEMES.flatMap((theme) => [false, true].map((graph) => cardAddress(`${base}/card.svg`, theme, graph))),
+    ...images.flatMap((image) => CACHED_THEMES.map((theme) => themed(image, theme))),
   ];
   const removals = await Promise.allSettled(urls.map(async (url) => cache.delete(new Request(url))));
   const failed = removals.filter((removal) => removal.status === 'rejected').length;
@@ -581,6 +631,39 @@ async function serveReport(request: Request, deps: Deps): Promise<Response> {
   return svg(renderDashboard(await withAvatar(metrics, viewer, new URL(request.url).origin, deps)), false);
 }
 
+/** A private preview has no login in its address. Never fall through to a public image,
+ * even for a signed-in viewer, and never put arbitrary selections in the edge cache. */
+async function serveSelection(request: Request, deps: Deps, area: string, login: string | undefined, wrapped: boolean) {
+  const { origin, searchParams: query } = new URL(request.url);
+  const selection = (query.get(wrapped ? 'include' : 'parts') ?? '').split(',');
+  if (selection.length > 20 || selection.some(key => !/^[a-z-]{1,24}$/.test(key)) || new Set(selection).size !== selection.length) return svgNotFound();
+  const theme = themeNamed(query.get('theme'));
+  const keys = selection.filter(isComponentKey);
+  if (!wrapped && keys.length !== selection.length) return svgNotFound();
+  if (deps.allow && !await deps.allow('public', `selection:${clientIp(request)}`)) return tooMany();
+  let metrics: Metrics;
+  if (area === 'demo') {
+    metrics = sampleReport(deps.now());
+  } else {
+    const user = login ? await publicProfile(login, deps) : await viewerFromCookie(request, deps);
+    if (!user) return svgNotFound();
+    metrics = !wrapped && user.is_public && keys.some(key => RANKED_PARTS.has(key))
+      ? await rankedMetrics(user, deps) : (await buildMetrics(user, deps)).metrics;
+    if (!wrapped && keys.includes('profile')) metrics = await withAvatar(metrics, user, origin, deps);
+  }
+  let body: string;
+  if (wrapped) {
+    const report = recaps(metrics).find(row => row.year === yearAsked(query));
+    if (!report || selection.some(key => !report.fields.some(field => field.key === key))) return svgNotFound();
+    body = renderWrapped(metrics.profile.login, report, selection, theme);
+  } else {
+    body = renderReadme(metrics, keys, theme);
+  }
+  const response = svg(previewScheme(body, theme, query.get('mode')), false);
+  if (area === 'me') response.headers.set('cross-origin-resource-policy', 'same-origin');
+  return response;
+}
+
 async function handleWebPost(request: Request, path: string, deps: Deps): Promise<Response> {
   if (!isSameOrigin(request)) return html(errorPage(403, 'That request came from another site.', null), 403);
   const viewer = await viewerFromCookie(request, deps);
@@ -669,10 +752,17 @@ async function handleApi(request: Request, path: string, deps: Deps): Promise<Re
   }
 
   if (path === '/v1/usage' && request.method === 'PUT') {
-    const upload = parseUsageUpload(await readJson(request, MAX_USAGE_BYTES), now);
-    if (upload.machine.id !== session.machine_id) return json({ error: 'This token belongs to another machine.' }, 403);
-    await upsertMachine(deps.db, session.user_id, upload.machine, now.toISOString());
-    await saveUsage(deps.db, session.user_id, upload, now.toISOString());
+    let upload;
+    try {
+      upload = parseUsageUpload(await readJson(request, MAX_USAGE_BYTES), now);
+      if (upload.machine.id !== session.machine_id) return json({ error: 'This token belongs to another machine.' }, 403);
+      await upsertMachine(deps.db, session.user_id, upload.machine, now.toISOString());
+      await saveUsage(deps.db, session.user_id, upload, now.toISOString());
+    } catch (error) {
+      const issue = error instanceof OverQuota ? 'quota' : error instanceof BadRequest ? 'invalid' : 'server';
+      await recordSyncIssue(deps.db, session, issue).catch(() => {});
+      throw error;
+    }
     if (!session.expires_at || session.expires_at < daysFrom(now, AGENT_SESSION_RENEW_DAYS)) {
       await renewSession(deps.db, session.token_hash, daysFrom(now, AGENT_SESSION_DAYS));
     }
@@ -689,12 +779,13 @@ async function handleApi(request: Request, path: string, deps: Deps): Promise<Re
   if (path === '/v1/me' && request.method === 'GET') {
     const user = await userById(deps.db, session.user_id);
     if (!user) return json({ error: 'Account not found.' }, 401);
-    const [machines, { metrics }] = await Promise.all([listMachines(deps.db, user.id), buildMetrics(user, deps)]);
+    const [machines, { metrics }, memberships] = await Promise.all([listMachines(deps.db, user.id), buildMetrics(user, deps), groupsOf(deps.db, user.id)]);
     const totals = new Map((metrics.tokens?.machines ?? []).map((row) => [row.id, row]));
     return json({
       login: user.login,
       public: user.is_public === 1,
       profileUrl: `${new URL(request.url).origin}/u/${encodeURIComponent(user.login)}`,
+      groups: memberships.map(({ name }) => name),
       machine: session.machine_id,
       tokens: metrics.tokens ? {
         total: metrics.tokens.total, weekly: weeklyUsage(metrics.tokens), unassigned: metrics.tokens.unassigned,
@@ -705,6 +796,7 @@ async function handleApi(request: Request, path: string, deps: Deps): Promise<Re
         const usage = totals.get(machine.id);
         return {
           id: machine.id, name: machine.name, platform: machine.platform, lastSeenAt: machine.last_seen_at,
+          lastSyncedAt: machine.last_synced_at, syncIssue: machine.sync_issue,
           tokens: usage?.total ?? 0, last7: usage?.last7 ?? 0, last30: usage?.last30 ?? 0,
         };
       }),
@@ -754,6 +846,8 @@ async function route(request: Request, deps: Deps): Promise<Response> {
   if (path === '/login') return startLogin(request, deps);
   if (path === '/auth/callback') return finishLogin(request, deps);
   if (path === '/me/report.svg') return serveReport(request, deps);
+  const selection = /^\/(me|demo|u\/([A-Za-z0-9-]{1,39}))\/(readme|wrapped)\.svg$/.exec(path);
+  if (selection) return serveSelection(request, deps, selection[1], selection[2], selection[3] === 'wrapped');
 
   // What search engines ask for.
   if (path === '/robots.txt') return crawlerFile(robotsTxt(url.origin), 'text/plain', PUBLIC_CACHE);

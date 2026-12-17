@@ -98,9 +98,14 @@ fn usage_plan(store: &Store, machine: &MachineInfo, timezone: &str, totals: &Tot
     }
     let hash = sha256_hex(&serde_json::to_string(totals)?);
     let mut totals_hash = (store.get(TOTALS_HASH_KEY)?.as_ref() != Some(&hash)).then_some(hash);
-    Ok(batches.into_iter().map(|days| {
+    let count = batches.len();
+    Ok(batches.into_iter().enumerate().map(|(index, days)| {
         let totals_hash = totals_hash.take();
-        let body = build_body(machine, timezone, &days, totals_hash.as_ref().map(|_| totals), can_collect_github);
+        let last = index + 1 == count;
+        let mut body = build_body(machine, timezone, &days, totals_hash.as_ref().map(|_| totals), can_collect_github && last);
+        if !last {
+            body["moreBatches"] = json!(true);
+        }
         PlannedUpload { body, days: days.into_iter().map(|(day, _, hash)| (day, hash)).collect(), totals_hash }
     }).collect())
 }
@@ -124,7 +129,7 @@ pub fn sync(store: &mut Store, config: &Config, api: &Api, totals: &Totals) -> R
         }
         outcome.days += upload.days.len();
         outcome.uploads += 1;
-        outcome.collect_github |= reply.get("collectGitHub").and_then(Value::as_bool).unwrap_or(false);
+        outcome.collect_github |= upload.body["canCollectGitHub"] == true && reply.get("collectGitHub").and_then(Value::as_bool).unwrap_or(false);
     }
     store.set(LAST_UPLOAD_KEY, &now_secs().to_string()).map_err(SyncError::Local)?;
     Ok(outcome)
@@ -234,6 +239,25 @@ mod tests {
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].body["days"], json!({}));
         assert!(second[0].totals_hash.is_none());
+    }
+
+    #[test]
+    fn only_the_final_batch_completes_a_sync_and_requests_github() {
+        let machine = MachineInfo { id: "a".repeat(32), name: "test".into(), platform: "linux".into(), agent_version: "test".into() };
+        let mut store = crate::store::temp_store();
+        // An old upload with days to remove uses the same acknowledgments as new events.
+        store.mark_synced(&rollup(95).keys().map(|day| (day.clone(), "old".into())).collect::<Vec<_>>()).unwrap();
+        let plan = usage_plan(&store, &machine, "UTC", &Totals::new(), true).unwrap();
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].body["moreBatches"], true);
+        assert_eq!(plan[0].body["canCollectGitHub"], false);
+        store.mark_synced(&plan[0].days).unwrap();
+
+        let retry = usage_plan(&store, &machine, "UTC", &Totals::new(), true).unwrap();
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].days, plan[1].days);
+        assert!(retry[0].body.get("moreBatches").is_none());
+        assert_eq!(retry[0].body["canCollectGitHub"], true);
     }
 
     #[test]

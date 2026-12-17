@@ -9,15 +9,6 @@
 .sync-line span:first-child { font-weight: 600; color: var(--ink2); overflow-wrap: anywhere; }
 .sync-line span + span::before { content: '·'; margin-right: 8px; }
 .public-link span { font-size: 16px; line-height: 1; }
-.workspace-nav { display: flex; gap: 22px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.workspace-nav a { display: inline-flex; gap: 6px; align-items: center; padding: 8px 1px 10px; border-bottom: 2px solid transparent; color: var(--muted); font-size: 14px; font-weight: 550; text-decoration: none; }
-.workspace-nav a:hover { color: var(--ink); }
-.workspace-nav a[aria-current] { border-color: var(--accent); color: var(--ink); }
-.workspace-nav a:focus-visible { outline-offset: -2px; }
-.workspace-nav a span { padding: 0 5px; border-radius: 5px; background: var(--line-soft); color: var(--ink2); font: 11px/17px var(--mono); }
-.workspace-view { padding-top: 20px; min-width: 0; }
-.workspace-view > .panel:first-child { margin-top: 0; }
-
 .overview-summary {
   display: grid; grid-template-columns: minmax(0, .93fr) minmax(0, 1.07fr); align-items: center; gap: clamp(24px, 4vw, 58px);
   padding: 26px clamp(20px, 3vw, 36px); margin-bottom: 18px; border: 1px solid #2e3c40; border-radius: 14px;
@@ -54,39 +45,13 @@
 .heat-key i:first-child { margin-left: 3px; }
 .heat-key i:last-child { margin-right: 3px; }
 
-.usage-explorer {
-  --columns: repeat(2, minmax(0, 1fr));
-  display: grid; grid-template-columns: var(--columns); gap: 16px; position: relative;
-}
-.usage-window { display: none; grid-column: 1 / -1; grid-row: 1; grid-template-columns: var(--columns); gap: inherit; }
-#window-7:checked ~ [data-window="7"], #window-30:checked ~ [data-window="30"], #window-60:checked ~ [data-window="60"] { display: grid; }
-/* The daily chart's own rules are in the shared stylesheet: a public profile draws it too. */
-.provider-card.panel, .report-preview {
-  min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow);
-}
-.provider-card.panel { padding: 22px 24px; }
-.usage-window .trend-card { grid-column: 1 / -1; margin: 0; }
-.trend-card h2, .provider-card h2 { margin: 0; font-size: 18px; line-height: 1.4; letter-spacing: -.025em; }
-.trend-card h2 { margin-right: 130px; }
-.window-switch { grid-column: 1 / -1; grid-row: 1; z-index: 1; justify-self: end; align-self: start; display: flex; padding: 2px; margin: 18px 22px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--raised); }
-.window-switch label { padding: 3px 8px; border-radius: 4px; color: var(--muted); font: 550 12px/19px var(--mono); cursor: pointer; }
-.window-switch label:hover { color: var(--ink); }
-#window-7:checked ~ .window-switch [for="window-7"], #window-30:checked ~ .window-switch [for="window-30"], #window-60:checked ~ .window-switch [for="window-60"] { background: var(--ink); color: var(--surface); }
-#window-7:focus-visible ~ .window-switch [for="window-7"], #window-30:focus-visible ~ .window-switch [for="window-30"], #window-60:focus-visible ~ .window-switch [for="window-60"] { outline: 2px solid var(--focus); outline-offset: 2px; }
-.provider-card > .muted { margin: 4px 0 18px; }
-.provider-card .breakdown > .muted { margin: 10px 0 0; }
-.report-preview { margin: 16px 0 0; overflow: hidden; }
-.report-preview summary { padding: 14px 22px; cursor: pointer; font-weight: 600; }
-.report-scroll { overflow-x: auto; }
-.report-preview img { display: block; width: 100%; min-width: 720px; height: auto; }
-.setup-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px 28px; align-items: start; }
-.setup-card h2 { font-size: 21px; }
-.setup-card .github-setup { grid-column: 1 / -1; }
+.overview-summary .summary-note { color: #c0d0dc; margin: 14px 0 0; font-size: 13px; }
+.overview-summary .summary-note + .summary-note { margin-top: 1px; }
+.summary-stats a { font-size: 16px; color: #8ae69b; }
 
 @media (max-width: 760px) {
   .workspace-head { padding-top: 24px; }
   .overview-summary { gap: 22px; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
-  .usage-explorer, .setup-card { --columns: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
   .heat-grid, .heat-week { gap: 3px; }
   .summary-stats { gap: 12px 18px; }
   .summary-stats > div:last-child { padding-left: 18px; }
@@ -99,9 +64,9 @@
   .workspace .links .button { display: block; min-width: 0; min-height: 32px; padding: 5px 8px; overflow: hidden; text-overflow: ellipsis; }
   .workspace .links .button img { vertical-align: middle; margin-right: 4px; }
   .workspace-head { padding: 20px 0 10px; }
+  .sync-line span:last-child { flex-basis: 100%; }
+  .sync-line span:last-child::before { content: none; }
   .workspace-head .button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
-  .workspace-nav { justify-content: space-between; gap: 6px; }
-  .workspace-view { padding-top: 14px; }
   .overview-summary { grid-template-columns: 1fr; gap: 18px; padding: 18px; margin-bottom: 12px; }
   .summary-stats { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 8px 16px; }
   .summary-stats > div:first-child { grid-column: 1; grid-row: span 2; align-self: center; }
@@ -112,9 +77,4 @@
   .heat-grid { margin: 8px 0; }
   .heat-week { grid-template-rows: 12px repeat(7, auto); }
   .heat-grid, .heat-week { gap: 2px; }
-  .usage-explorer { gap: 12px; }
-  .provider-card.panel { padding: 17px 16px; }
-  .window-switch { margin: 13px 13px; }
-  .window-switch label { padding: 4px 7px; }
-  .trend-card h2 { margin-right: 112px; }
 }

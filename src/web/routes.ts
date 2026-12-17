@@ -1,7 +1,7 @@
-import { clientIp, HTML_CSP, isLocalRequest, profilePageKey, SESSION_COOKIE, tooMany, type Deps } from '../server/app.ts';
+import { clientIp, HTML_CSP, isLocalRequest, profilePageKey, publicCopy, SESSION_COOKIE, tooMany, type Deps } from '../server/app.ts';
 import { readCookie } from '../server/auth.ts';
 import { boardSort } from '../server/boards.ts';
-import { rankingPage, rankingPeriod, rankingProvider } from '../server/rankings.ts';
+import { rankingModel, rankingPage, rankingPeriod, rankingProvider } from '../server/rankings.ts';
 import { BadRequest } from '../server/wire.ts';
 
 /**
@@ -11,12 +11,13 @@ import { BadRequest } from '../server/wire.ts';
  */
 
 export type PageName =
-  | 'landing' | 'how-we-count' | 'privacy' | 'terms'
+  | 'landing' | 'demo' | 'how-we-count' | 'privacy' | 'terms'
   | 'rankings' | 'providers' | 'models' | 'my-rankings'
-  | 'me' | 'profile' | 'groups' | 'group';
+  | 'me' | 'preview' | 'profile' | 'groups' | 'group';
 
 /** The patterns match what app/ routes to each page, so a malformed login reaches the page and is not found there. */
 const ROUTES: [PageName, RegExp][] = [
+  ['demo', /^\/demo$/],
   ['landing', /^\/$/],
   ['how-we-count', /^\/how-we-count$/],
   ['privacy', /^\/privacy$/],
@@ -25,6 +26,7 @@ const ROUTES: [PageName, RegExp][] = [
   ['providers', /^\/rankings\/providers$/],
   ['models', /^\/rankings\/models$/],
   ['my-rankings', /^\/me\/rankings$/],
+  ['preview', /^\/me\/preview$/],
   ['me', /^\/me$/],
   ['profile', /^\/u\/(?<login>[^/]+)$/],
   ['groups', /^\/groups$/],
@@ -82,6 +84,7 @@ export async function gate(page: PageMatch, request: Request, deps: Deps): Promi
         rankingPeriod(query('days'), deps.now(), true);
         if (page.name === 'rankings') {
           rankingProvider(query('provider'));
+          rankingModel(query('model'));
           rankingPage(query('page'));
           boardSort(query('sort'));
         }
@@ -97,7 +100,7 @@ export async function gate(page: PageMatch, request: Request, deps: Deps): Promi
         // the limit applies only when the page isn't kept here already.
         if (readCookie(request, SESSION_COOKIE)) {
           if (await limited(`session:${ip}`)) return { response: tooMany() };
-        } else if (!(await deps.cache?.match(profilePageKey(url.origin, page.params.login))) && (await limited(`${ip}:${url.pathname.toLowerCase()}`))) {
+        } else if (!(await publicCopy(profilePageKey(url.origin, page.params.login), deps)) && (await limited(`${ip}:${url.pathname.toLowerCase()}`))) {
           return { response: tooMany() };
         }
         break;

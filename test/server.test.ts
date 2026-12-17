@@ -387,7 +387,7 @@ test('the install steps name the server, except on the hosted one the agent alre
   assert.match(await (await context.call('/')).text(), /oms login --server https:\/\/stats\.example/);
   const hosted = await site(new Request('https://ohmystats.dev/'), context.deps);
   const text = await hosted.text();
-  assert.match(text, /oms login\n/);
+  assert.match(text, /<code>oms login<\/code>/);
   assert.ok(!text.includes('--server'));
 });
 
@@ -932,10 +932,9 @@ test('the landing page shows the top of the public rankings, without ranking eve
   const landing = await context.call('/');
   assert.equal(landing.headers.get('cache-control'), 'no-store');
   const text = await landing.text();
-  assert.match(text, /<img src="\/u\/octo\/dashboard\.svg" alt="The developer dashboard of @octo"/);
-  assert.match(text, /1 ranked public profile, by lifetime AI tokens/);
-  assert.match(text, /<a href="\/u\/octo"><img src="https:\/\/avatars\.githubusercontent\.com\/octo\?s=56"[^>]*>@octo<\/a>/);
-  assert.match(text, /<strong>10<\/strong><\/td>/);
+  assert.match(text, /<a href="\/u\/octo">View a public AI report from @octo<\/a>/);
+  assert.doesNotMatch(text, /Top of the rankings|<span class="place"/, 'one profile has no podium');
+  assert.match(text, /Sample report · Illustrative data/, 'no public combined data');
   assert.ok(!text.includes(SECRET_NAME) && !text.includes(MACHINE_A));
 
   const reads = rankingReads();
@@ -1016,8 +1015,14 @@ test('install commands are shown per system, each with the same next steps', asy
   const session = await webLogin(context);
   for (const page of [await context.call('/'), await context.call('/me', { headers: { cookie: session } })]) {
     const text = await page.text();
-    assert.match(text, /<pre><code>curl -fsSL https:\/\/stats\.example\/install\.sh \| sh\noms login --server https:\/\/stats\.example\noms service install<\/code><\/pre>/);
-    assert.match(text, /<pre><code>irm https:\/\/stats\.example\/install\.ps1 \| iex\noms login --server https:\/\/stats\.example\noms service install<\/code><\/pre>/);
+    const commands = [...text.matchAll(/<div class="command"><pre><code>([^<]+)<\/code><\/pre><span class="copy"><button type="button" aria-label="Copy ([^"]+)"/g)];
+    assert.deepEqual(commands.map(match => match[1]), [
+      'curl -fsSL https://stats.example/install.sh | sh', 'irm https://stats.example/install.ps1 | iex',
+      'oms login --server https://stats.example', 'oms preview', 'oms sync', 'oms service install',
+      'gh auth status', 'gh auth login', 'oms sync --github', 'gh auth refresh -s repo,read:org',
+    ]);
+    for (const [, snippet, name] of commands) assert.equal(snippet, name);
+    assert.ok(!commands.some(match => match[1].includes('publish')));
     // React writes the name after the id.
     assert.equal(text.match(/type="radio"[^>]* name="os"/g)?.length, 2);
     assert.equal(text.match(/type="radio"[^>]* name="os"[^>]* checked/g)?.length, 1, 'one system is shown to start with');

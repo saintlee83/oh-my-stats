@@ -130,6 +130,8 @@ if [ -f "$HOME/Library/LaunchAgents/dev.oh-my-stats.agent.plist" ] || [ -f "$HOM
     say "" "Couldn't restart the background service. Run: $cmd service install"
   fi
 elif [ -z "${OMS_UPDATING:-}" ]; then
-  say "" "Next, sign this machine in and keep it tracking:" "" \
-    "  $cmd login" "  $cmd sync" "  $cmd service install"
+  say "" "Next, connect this machine and sync once." "" \
+    "  $cmd login" "  $cmd preview   # optional" "  $cmd sync" \
+    "" "Optional background tracking (read every 5 minutes, upload daily):" "  $cmd service install" \
+    "" "Optional GitHub activity on one machine with GitHub CLI:" "  gh auth status" "  $cmd sync --github"
 fi

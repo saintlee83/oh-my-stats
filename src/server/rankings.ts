@@ -1,7 +1,7 @@
 import { providerName } from '../shared/format.ts';
-import { lastDays, lastMonths } from '../shared/time.ts';
+import { EARLIEST_USAGE, lastDays, lastMonths } from '../shared/time.ts';
 import type { Db } from './db.ts';
-import { BadRequest, isToolName } from './wire.ts';
+import { BadRequest, isModelName, isToolName } from './wire.ts';
 
 /** Days are reporting dates in UTC. The two calendar months are for the website only. */
 export type RankingPeriod =
@@ -52,6 +52,12 @@ export function rankingProvider(value: string | null): string | null {
   return value;
 }
 
+export function rankingModel(value: string | null): string | null {
+  if (!value) return null;
+  if (!isModelName(value)) throw new BadRequest('Choose a model by its exact ID.');
+  return value;
+}
+
 export interface Standing {
   rank: number;
   label: string;
@@ -90,7 +96,9 @@ class Bindings {
   }
 }
 
-function rankingUsage(period: RankingPeriod, members: Membership) {
+type DatedHistory = { days: 'history'; start: string; end: string };
+
+function rankingUsage(period: RankingPeriod | DatedHistory, members: Membership) {
   const lifetime = period.days === 'all';
   const bind = new Bindings();
   // The dated queries below name the period's first and last day as ?1 and ?2.
@@ -218,6 +226,77 @@ export interface Board {
   viewerPage?: number | null;
 }
 
+export type ScoreKind = 'tokens' | 'output' | 'active-days' | 'streak';
+
+/** Output and exact model filters use only logs. Active days and streaks otherwise
+ * use the same reconciled days as the normal board, across all selected providers. */
+function scoreQuery(period: RankingPeriod, members: Membership, score: ScoreKind, provider: string | null, model: string | null, today: string) {
+  const countDays = score === 'active-days' || score === 'streak';
+  const dated: RankingPeriod | DatedHistory = period.days === 'all' && (countDays || model || score === 'output')
+    ? { days: 'history', start: EARLIEST_USAGE, end: today } : period;
+  const { sql, bind } = rankingUsage(dated, members);
+  const logs = score === 'output' || model !== null;
+  const source = logs ? 'selected_logs' : 'usage';
+  const logged = logs ? `, selected_logs AS (
+    SELECT l.user_id, l.tool, l.day, ${score === 'output' ? 'l.output' : 'l.input + l.output + l.cache_read + l.cache_write'} AS tokens
+    FROM members JOIN usage_daily l ON members.id = l.user_id
+    WHERE l.day BETWEEN ?1 AND ?2${model ? ` AND l.model = ${bind.add(model)}` : ''}
+  )` : '';
+  const filter = provider === null ? '' : `WHERE tool = ${bind.add(provider)}`;
+  // Subtracting the row number makes consecutive dates share a group.
+  const daily = countDays ? `, active AS (
+    SELECT user_id, day, julianday(day) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY day) AS run
+    FROM ${source} ${filter} GROUP BY user_id, day HAVING TOTAL(tokens) > 0
+  ), runs AS (
+    SELECT user_id, COUNT(*) AS days FROM active GROUP BY user_id, run
+  )` : '';
+  const totals = countDays
+    ? `SELECT user_id, ${score === 'streak' ? 'MAX(days)' : 'SUM(days)'} AS tokens FROM runs GROUP BY user_id`
+    : `SELECT user_id, TOTAL(tokens) AS tokens FROM by_provider ${filter} GROUP BY user_id`;
+  return {
+    sql: `${sql}${logged}, by_provider AS (
+      SELECT user_id, tool, TOTAL(tokens) AS tokens FROM ${source} GROUP BY user_id, tool HAVING TOTAL(tokens) > 0
+    )${daily}, scored AS (${totals}), scores AS (
+      SELECT members.id, members.login AS label, members.name, scored.tokens
+      FROM scored JOIN members ON members.id = scored.user_id
+    )`, bind,
+  };
+}
+
+/** The full denominator next to a cost based on logs. */
+export async function reportedTotals(db: Db, period: RankingPeriod, provider: string | null) {
+  const { sql, bind } = rankingUsage(period, { kind: 'public' });
+  const filter = provider === null ? '' : `WHERE tool = ${bind.add(provider)}`;
+  const { results } = await db.prepare(`${sql} SELECT user_id, TOTAL(tokens) AS tokens FROM usage ${filter} GROUP BY user_id`)
+    .bind(...bind.values).all<{ user_id: string; tokens: number }>();
+  return new Map(results.map(row => [row.user_id, row.tokens]));
+}
+
+/** Project a private score against the public board without adding a private member
+ * to any ranking query. Equal scores share the first place in their tie. */
+export async function projectedPosition(db: Db, total: number) {
+  const { sql } = rankingUsage({ days: 'all', start: null, end: null }, { kind: 'public' });
+  return db.prepare(`${sql}, scores AS (
+    SELECT TOTAL(tokens) AS score FROM usage GROUP BY user_id HAVING TOTAL(tokens) > 0
+  ) SELECT COUNT(*) + 1 AS participants, COUNT(*) FILTER (WHERE score > ?) + 1 AS rank FROM scores`)
+    .bind(total).first<{ participants: number; rank: number }>();
+}
+
+/** Personal records use the owner's own dated history, regardless of publication. */
+export async function personalBests(db: Db, userId: string, today: string) {
+  const { sql, bind } = rankingUsage({ days: 'history', start: EARLIEST_USAGE, end: today }, { kind: 'user', id: userId });
+  return db.prepare(`${sql}, days AS (
+    SELECT day, TOTAL(tokens) AS n FROM usage GROUP BY day HAVING TOTAL(tokens) > 0
+  ), scores AS (
+    SELECT day, n, SUM(n) OVER (ORDER BY julianday(day) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW) AS week,
+      julianday(day) - ROW_NUMBER() OVER (ORDER BY day) AS run FROM days
+  )
+  SELECT day, n, (SELECT MAX(week) FROM scores) AS week,
+    (SELECT COUNT(*) FROM scores GROUP BY run ORDER BY COUNT(*) DESC LIMIT 1) AS streak
+    FROM scores ORDER BY n DESC, day LIMIT 1`)
+    .bind(...bind.values).first<{ day: string; n: number; week: number; streak: number }>();
+}
+
 /**
  * A board of members ranked by tokens, by every provider together or by one, a page at a time.
  * It also finds the viewer's place, wherever it is, and lists the providers the members use,
@@ -227,22 +306,14 @@ export async function rankBoard(
   db: Db,
   period: RankingPeriod,
   members: Membership,
-  options: { viewerId?: string | null; provider?: string | null; page?: number } = {},
+  options: { viewerId?: string | null; provider?: string | null; page?: number; score?: ScoreKind; model?: string | null; today?: string } = {},
 ): Promise<Board & { viewerTokens: number }> {
   const { viewerId = null, provider = null, page = 1 } = options;
-  const { sql, bind } = rankingUsage(period, members);
-  const byOne = provider === null ? '' : `WHERE by_provider.tool = ${bind.add(provider)}`;
+  const { sql, bind } = scoreQuery(period, members, options.score ?? 'tokens', provider, options.model ?? null, options.today ?? new Date().toISOString().slice(0, 10));
   const after = bind.add((page - 1) * BOARD_PAGE);
   const through = bind.add(page * BOARD_PAGE);
   // Usage is never negative, so leaving out a profile's unused providers changes no total.
-  const { results } = await db.prepare(`${sql}, by_provider AS (
-      SELECT user_id, tool, TOTAL(tokens) AS tokens FROM usage GROUP BY user_id, tool HAVING TOTAL(tokens) > 0
-    ), scores AS (
-      SELECT members.id, members.login AS label, members.name, TOTAL(by_provider.tokens) AS tokens
-      FROM by_provider JOIN members ON members.id = by_provider.user_id
-      ${byOne}
-      GROUP BY members.id
-    ), ranked AS (
+  const { results } = await db.prepare(`${sql}, ranked AS (
       SELECT *, RANK() OVER (ORDER BY tokens DESC) AS rank,
         ROW_NUMBER() OVER (ORDER BY tokens DESC, label COLLATE NOCASE, id) AS row_num FROM scores
     )

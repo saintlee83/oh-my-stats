@@ -115,6 +115,16 @@ export interface TokenDay {
   byModel: Record<string, number>;
 }
 
+export interface Breakdown {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  messages: number;
+  cost: number;
+  priced: number;
+}
+
 /** Where a profile stands among public profiles, by lifetime tokens. */
 export interface RankMetrics {
   rank: number | null;
@@ -123,7 +133,7 @@ export interface RankMetrics {
 
 export interface TokenMetrics {
   total: number;
-  /** Input, output and cache writes. Only covers tokens with a known breakdown. */
+  /** Non-cache input and output. Only covers tokens with a known breakdown. */
   fresh: number;
   cacheRead: number;
   input: number;
@@ -138,7 +148,7 @@ export interface TokenMetrics {
   models: ModelUsage[];
   tools: TokenToolRow[];
   /** Tokens per machine, for its owner, with each month's dated tokens. Never rendered publicly. */
-  machines: { id: string; total: number; last7: number; last30: number; monthly: { month: string; total: number }[] }[];
+  machines: { id: string; total: number; last7: number; last30: number; daily: Record<string, number>; monthly: { month: string; total: number }[] }[];
   /** Account totals exceeding attributable device usage, reconciled separately for each provider. */
   unassigned: { total: number; last7: number; last30: number };
   /** Trailing 60 days, oldest first. */
@@ -159,6 +169,8 @@ export interface TokenMetrics {
    * can cover less than its total.
    */
   logged: LoggedMonth[];
+  /** Logged counts by date, independent of a provider's reconciled daily total. */
+  breakdowns: Record<string, Breakdown>;
   /** Lifetime tokens from before a tool's daily records begin. */
   undated: number;
   last30: { total: number; fresh: number; perCommit: number | null };
@@ -203,6 +215,14 @@ export interface ProfileMetrics {
 export interface GitHubMetrics {
   login: string;
   memberSince: string;
+  /** Added after the original snapshot. Never infer a year's languages or hours from lifetime rows. */
+  activity?: {
+    through: string;
+    timezone: string;
+    weekly: number;
+    previous7: number;
+    years: { year: number; languages: { name: string; count: number }[]; hours: number[]; bestStreak: number }[];
+  };
   profile?: GitHubProfile;
   counts: {
     commits: number;

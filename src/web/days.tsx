@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { commas, compact, percent } from '../shared/format.ts';
 import type { Series } from '../shared/series.ts';
-import { DAY_MODELS, usageCalendar, type CalendarDay, type CalendarView, type DayData } from '../shared/usage.ts';
+import { DAY_MODELS, UNKNOWN_MODEL, usageCalendar, type CalendarDay, type CalendarView, type DayData } from '../shared/usage.ts';
 import { TabbedPanel } from './panes.tsx';
 
 /**
@@ -74,11 +74,16 @@ function leading(rows: DayPart[], limit: number, rest: string): DayPart[] {
   const head = rows.filter((row) => row.place >= 0).slice(0, limit);
   const others = rows.filter((row) => !head.includes(row));
   // One row left over is shown as it is: adding it up would only hide its name.
-  return others.length < 2 ? rows : [...head, { label: rest, slot: 0, place: -1, tokens: sum(others) }];
+  return others.length < 2 ? [...rows] : [...head, { label: rest, slot: 0, place: -1, tokens: sum(others) }];
 }
 
 /** Whether a day's models cover visibly less, or more, than its total. Only logged responses name a model. */
-const partly = (named: number, total: number) => Math.abs(named - total) > total * 0.01;
+function dayModels(day: DayInfo, limit: number) {
+  const rows = leading(day.models, limit, 'Other models');
+  const named = sum(day.models);
+  if (named < day.total) rows.push({ label: UNKNOWN_MODEL, slot: 0, place: -1, tokens: day.total - named });
+  return { rows, whole: Math.max(named, day.total), title: named > day.total ? 'Models · share of logged tokens' : 'Models' };
+}
 
 /**
  * A day as one sentence, for a screen reader: everything the day's details show, tokens and
@@ -87,11 +92,9 @@ const partly = (named: number, total: number) => Math.abs(named - total) > total
 export function sentence(date: string, day: DayInfo | undefined): string {
   if (!day) return `${longDate(date)}: no usage.`;
   const said = (rows: DayPart[], whole: number) => rows.map((row) => `${row.label} ${compact(row.tokens)}, ${shareOf(row.tokens, whole)}`).join('; ');
-  const named = sum(day.models);
+  const { rows, whole, title } = dayModels(day, DAY_MODELS);
   const providers = `Providers: ${said(leading(day.providers, DAY_MODELS, 'Other providers'), day.total)}.`;
-  const models = day.models.length
-    ? `Models${!partly(named, day.total) ? '' : named < day.total ? `, named for ${compact(named)} of them` : `, from logs of ${compact(named)} tokens`}: ${said(leading(day.models, DAY_MODELS, 'Other models'), named)}.`
-    : 'No model named.';
+  const models = `${title}: ${said(rows, whole)}.`;
   return `${longDate(date)}: ${commas(day.total)} tokens. ${providers} ${models}`;
 }
 
@@ -167,7 +170,7 @@ export function DayTip({ date, day, anchor }: { date: string; day: DayInfo | und
     tip.style.top = `${top}px`;
     tip.style.visibility = 'visible';
   });
-  const named = day ? sum(day.models) : 0;
+  const models = day && dayModels(day, rows);
   return (
     <div ref={box} className="tip" aria-hidden="true" style={{ visibility: 'hidden' }}>
       <p className="tip-date">{longDate(date)}</p>
@@ -175,8 +178,7 @@ export function DayTip({ date, day, anchor }: { date: string; day: DayInfo | und
         <>
           <p className="tip-total"><strong>{commas(day.total)}</strong> tokens</p>
           <TipRows title="Providers" rows={leading(day.providers, rows, 'Other providers')} whole={day.total} />
-          {day.models.length ? <TipRows title="Models" rows={leading(day.models, rows, 'Other models')} whole={named} /> : null}
-          {day.models.length && partly(named, day.total) ? <p className="tip-note">{`Models from synced logs: ${compact(named)} tokens`}</p> : null}
+          {models ? <TipRows {...models} /> : null}
         </>
       ) : (
         <p className="tip-total">No usage</p>
@@ -330,6 +332,7 @@ function Scale() {
 interface PaneProps {
   view: CalendarView;
   newest: boolean;
+  timezone: string;
   ready: boolean;
   days: Map<string, DayInfo>;
   bind: Bind;
@@ -340,7 +343,7 @@ interface PaneProps {
  * total in a title, and in the newest view its providers too: a breakdown written out for
  * every day of every year would outweigh the rest of the page.
  */
-const CalendarPane = memo(function CalendarPane({ view, newest, ready, days, bind }: PaneProps) {
+const CalendarPane = memo(function CalendarPane({ view, newest, timezone, ready, days, bind }: PaneProps) {
   const title = (day: CalendarDay) => {
     if (ready || !day.total) return undefined;
     const providers = newest ? days.get(day.date)?.providers.map((part) => `${part.label} ${compact(part.tokens)}`).join(', ') : '';
@@ -354,8 +357,9 @@ const CalendarPane = memo(function CalendarPane({ view, newest, ready, days, bin
   const summary = `AI usage per day from ${view.start} to ${view.end}: ${view.total ? `${commas(view.total)} tokens on ${dayCount(view.activeDays)}` : 'none'}.`;
   return (
     <>
+      <h3>{`Activity calendar · ${view.label}`}</h3>
       <p className="muted">
-        {`${view.start} – ${view.end} · `}
+        {`${view.start} – ${view.end} · ${timezone} · `}
         {view.total ? `${compact(view.total)} tokens on ${dayCount(view.activeDays)}` : 'No dated usage.'}
         {ready && view.total ? ' · Point at a day for its providers and models.' : null}
       </p>
@@ -376,7 +380,7 @@ const CalendarPane = memo(function CalendarPane({ view, newest, ready, days, bin
 });
 
 /** The calendar: the last 12 months, then each year with usage, switched without scripts. */
-export function UsageCalendar({ data }: { data: DayData }) {
+export function UsageCalendar({ data, timezone }: { data: DayData; timezone: string }) {
   const days = useMemo(() => indexDays(data), [data]);
   const views = useMemo(() => usageCalendar(data), [data]);
   const ready = useReady();
@@ -384,7 +388,7 @@ export function UsageCalendar({ data }: { data: DayData }) {
   const panes = views.map((view, index) => ({
     key: view.key,
     label: view.label,
-    body: <CalendarPane view={view} newest={index === 0} ready={ready} days={days} bind={bind} />,
+    body: <CalendarPane view={view} timezone={timezone} newest={index === 0} ready={ready} days={days} bind={bind} />,
   }));
   return (
     <>
@@ -402,7 +406,7 @@ export const shortDate = (date: string) => SHORT_DATE.format(new Date(`${date}T0
 const LEVELS = [0, 1, 2, 3, 4];
 
 /** The last 26 weeks at a glance, for the top of the private dashboard. */
-export function HeatSummary({ data }: { data: DayData }) {
+export function HeatSummary({ data, timezone }: { data: DayData; timezone: string }) {
   const days = useMemo(() => indexDays(data), [data]);
   const view = useMemo(() => usageCalendar(data)[0], [data]);
   const ready = useReady();
@@ -412,7 +416,7 @@ export function HeatSummary({ data }: { data: DayData }) {
   const label = `Daily token activity from ${from} to ${view.end}.`;
   return (
     <div className="calendar-summary">
-      <div className="calendar-heading"><h2>Daily token activity</h2><a href="#activity">View activity <span aria-hidden="true">→</span></a></div>
+      <div className="calendar-heading"><h2>Daily token activity · 26 weeks</h2><a href="#activity">View activity <span aria-hidden="true">→</span></a></div>
       <div className="heat-grid" role="group" aria-label={ready ? `${label} Use the arrow keys to read each day.` : label} tabIndex={ready ? 0 : undefined} {...bind}>
         {weeks.map((week, index) => (
           <div key={index} className="heat-week">
@@ -424,7 +428,7 @@ export function HeatSummary({ data }: { data: DayData }) {
         ))}
       </div>
       <div className="heat-caption">
-        <span>{`${shortDate(from)} – ${shortDate(view.end)}`}</span>
+        <span>{`${from} – ${view.end} · ${timezone}`}</span>
         <span className="heat-key">{'Less '}{LEVELS.map((level) => <i key={level} data-level={level}></i>)}{' More'}</span>
       </div>
       {tip}

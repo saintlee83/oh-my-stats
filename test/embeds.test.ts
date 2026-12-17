@@ -43,7 +43,7 @@ test('a badge shows the figure its metric names, as a locked-down, cacheable ima
   const expected: Record<string, string> = {
     '': 'AI tokens: 10',
     '?metric=tokens': 'AI tokens: 10',
-    '?metric=cost': 'API list price: ≈$10',
+    '?metric=cost': 'API-equivalent cost: ≈$10',
     '?metric=rank': 'oh-my-stats rank: #1 of 1',
     '?metric=contributions': 'contributions: 4,671',
     '?metric=streak': 'streak: 3 days',
@@ -73,7 +73,7 @@ test('a badge without its figure says so, and is not cached until it has one', a
     return [/aria-label="([^"]+)"/.exec(svg)?.[1], response.headers.get('cache-control'), svg.includes(`fill="${BADGE_COLORS.unknown}"`) ? 'gray' : 'green'];
   };
   assert.deepEqual(await badge('tokens'), ['AI tokens: n/a', 'no-store', 'gray']);
-  assert.deepEqual(await badge('cost'), ['API list price: n/a', 'no-store', 'gray']);
+  assert.deepEqual(await badge('cost'), ['API-equivalent cost: n/a', 'no-store', 'gray']);
   assert.deepEqual(await badge('rank'), ['oh-my-stats rank: unranked', 'no-store', 'gray']);
   assert.deepEqual(await badge('contributions'), ['contributions: n/a', 'no-store', 'gray']);
   assert.deepEqual(await badge('streak'), ['streak: n/a', 'no-store', 'gray']);
@@ -83,10 +83,10 @@ test('a badge without its figure says so, and is not cached until it has one', a
   await context.call('/v1/usage', api(token, 'PUT', { ...upload(MACHINE_A), days }));
   assert.deepEqual(await badge('tokens'), ['AI tokens: 10', SHARED, 'green']);
   assert.deepEqual(await badge('rank'), ['oh-my-stats rank: #1 of 1', SHARED, 'green']);
-  assert.deepEqual(await badge('cost'), ['API list price: n/a', 'no-store', 'gray'], 'tokens, but no model with a list price');
+  assert.deepEqual(await badge('cost'), ['API-equivalent cost: n/a', 'no-store', 'gray'], 'tokens, but no model with a list price');
 
   await context.call('/v1/usage', api(token, 'PUT', { ...upload(MACHINE_A), days: { '2026-11-07': { 'claude/claude-opus-5-5': [1, 2, 3, 4, 5] } } }));
-  assert.deepEqual(await badge('cost'), ['API list price: ≥$10', SHARED, 'green'], 'a minimum, as the tokens card words it');
+  assert.deepEqual(await badge('cost'), ['API-equivalent cost: ≥$10', SHARED, 'green'], 'a minimum, as the tokens card words it');
 
   await context.call('/v1/github', api(token, 'PUT', githubMetrics({ pulse: { ...githubMetrics().pulse, streak: 1 } })));
   assert.deepEqual(await badge('streak'), ['streak: 1 day', SHARED, 'green']);
@@ -119,7 +119,7 @@ test('a metric that does not exist is refused before the profile is read, and a 
 });
 
 test('badge text is held to the length it was measured at in Verdana, with room on both sides', () => {
-  const badges: [string, string][] = [['AI tokens', '115B'], ['API list price', '≥$999.9M'], ['oh-my-stats rank', '#1,204 of 12,345'], ['contributions', '1,234,567'], ['streak', 'n/a']];
+  const badges: [string, string][] = [['AI tokens', '115B'], ['API-equivalent cost', '≥$999.9M'], ['oh-my-stats rank', '#1,204 of 12,345'], ['contributions', '1,234,567'], ['streak', 'n/a']];
   for (const [label, value] of badges) {
     const svg = renderBadge({ label, value, known: true });
     const width = Number(/ width="(\d+)"/.exec(svg)?.[1]);
@@ -296,7 +296,7 @@ test('the dashboard shows the lifetime rank, as its profile and token parts do, 
   assert.match(profile, /<desc id="omg-desc">Octo Cat \(@octo\)\. Rank #2 of 2 ranked public profiles, by lifetime AI tokens\.<\/desc>/);
   const trace = await (await context.call('/u/octo/components/tokens.svg?theme=tokyo-night')).text();
   assert.ok(trace.includes('>Rank #2 of 2</text>') && trace.includes('Rank #2 of 2 ranked public profiles, by lifetime AI tokens.</desc>'), 'the token trace has it beside its heading');
-  assert.ok((await (await context.call('/u/octo')).text()).includes('>Token rank</text>'), 'the dashboard on the profile page is the same image');
+  assert.ok((await (await context.call('/u/octo')).text()).includes('src="/u/octo/dashboard.svg"'), 'the profile links to the same dashboard image');
   assert.ok((await (await context.call('/u/rival/dashboard.svg')).text()).includes('>#1</text>'));
 
   // Ranking every profile is the costly part, so the parts that don't show a rank never ask for one.
@@ -353,7 +353,7 @@ test('the ranking SVG shows lifetime public rank and reconciled 7- and 30-day to
   assert.equal(await (await context.call('/u/OCTO/ranking.svg?extra=1')).text(), image);
   assert.match(await (await context.call(path + '?theme=tokyo-night')).text(), /--surface:#1a1b26/);
   const publishedPage = await (await context.call('/u/octo')).text();
-  assert.ok(publishedPage.includes(`![Token ranking](${ORIGIN}${path})`));
+  assert.ok(publishedPage.includes(`href="${ORIGIN}${path}">Token ranking</a>`));
   const cookie = await webLogin(context);
   assert.match(await (await context.call('/me/rankings', { headers: { cookie } })).text(), /href="\/u\/octo\/ranking.svg"/);
   await context.call('/v1/me', api(token, 'PATCH', { public: false }));
@@ -477,7 +477,7 @@ test('the review picks the year asked for only when it has usage', () => {
   assert.equal(reviewYear(metrics), 2025, 'nothing this year: the latest year');
   assert.equal(reviewYear(metrics, 2024), 2024);
   assert.equal(reviewYear(metrics, 2023), 2025);
-  assert.equal(reviewYear(metricsOf(days, '2025-01-01T00:00:00Z')), 2025);
+  assert.equal(reviewYear(metricsOf(days, '2025-01-01T00:00:00Z')), 2024, 'a future report is excluded until its date');
   assert.equal(reviewYear(metricsOf(days, '2024-12-31T23:59:59Z')), 2024, 'this year, once it has usage');
   assert.equal(reviewYear({ ...metrics, tokens: null }, 2025), null);
 });
@@ -497,7 +497,7 @@ test('a year in review counts that year alone: its tokens, models, providers, Gi
   const shown = [
     '>2026 in review</text>', '>70</text>', '>AI tokens in 2026</text>', '>from 2026-11-06 to 2026-11-08</text>',
     '>Active days</text>', '>Longest streak</text>', '>days in a row</text>', '>Busiest day</text>', '>40</text>', '>on 2026-11-06</text>',
-    '>Responses</text>', '>12</text>', '>At API list price</text>', '>≥$40</text>', '>a minimum</text>',
+    '>Responses</text>', '>12</text>', '>API-equivalent cost</text>', '>≥$40</text>', '>a minimum</text>',
     '>Top models</text>', '>claude-opus-5-5</text>', '>40 · 57%</text>', '>gpt-9</text>', '>30 · 43%</text>',
     '>Providers</text>', '>Claude Code</text>', '>57%</text>', '>Codex</text>', '>43%</text>',
     '>On GitHub in 2026</text>', '>3,729</text>', '>2,382</text>', '>373</text>',
@@ -550,7 +550,7 @@ test('a year of 54 weeks still fits the width of a part, and days to come are to
   assert.ok(started.length < whole.length / 4, 'days without usage are one shape, so a quiet year is a small image');
 
   const ahead = renderComponent(metricsOf(everyDay('2026-06-01', '2026-06-12'), '2026-06-10T12:00:00Z'), 'year');
-  assert.ok(ahead.includes('>AI tokens per day, through 2026-06-12</text>'), 'a day a machine already reported has happened, whatever the profile’s clock says');
+  assert.ok(ahead.includes('>AI tokens per day, through 2026-06-10</text>'), 'reviews stop at the cutoff date of the profile');
 });
 
 test('a year in review without dated usage says so, and is neither cached nor offered', async () => {
@@ -568,12 +568,12 @@ test('a year in review without dated usage says so, and is neither cached nor of
   let page = await (await context.call('/u/octo')).text();
   assert.ok(page.includes('/u/octo/components/tokens.svg') && !page.includes('/components/year.svg'));
   assert.ok(page.includes(`${ORIGIN}/u/octo/card.svg`) && page.includes(`${ORIGIN}/u/octo/badge.svg`), 'the card and the badge are offered beside the parts');
-  assert.ok(page.includes(`![Token rank](${ORIGIN}/u/octo/rank-badge.svg)`), 'and the rank badge');
+  assert.ok(page.includes(`href="${ORIGIN}/u/octo/rank-badge.svg">Rank badge</a>`), 'and the rank badge');
 
   await context.call('/v1/usage', api(token, 'PUT', upload(MACHINE_A)));
   cache.store.clear();
   page = await (await context.call('/u/octo')).text();
-  assert.ok(page.includes(`![Year in review](${ORIGIN}/u/octo/components/year.svg)`));
+  assert.ok(page.includes(`href="${ORIGIN}/u/octo/components/year.svg">Year in review</a>`));
   assert.equal((await context.call('/u/octo/components/year.svg')).headers.get('cache-control'), SHARED);
 });
 
@@ -621,9 +621,10 @@ test('making a profile private removes every copy of the badge, the card and the
   for (const path of paths) {
     const response = await context.call(path);
     assert.equal(response.status, 200, path);
-    assert.equal(response.headers.get('cache-control'), SHARED, path);
+    const extra = /theme=(dracula|catppuccin|nord)/.test(path);
+    assert.equal(response.headers.get('cache-control'), extra ? 'no-store' : SHARED, path);
   }
-  assert.equal(cache.store.size, paths.length, 'every one of them is a copy of its own');
+  assert.equal(cache.store.size, paths.filter(path => !/theme=(dracula|catppuccin|nord)/.test(path)).length, 'only original themes are cached');
   await context.call('/v1/me', api(token, 'PATCH', { public: false }));
   assert.deepEqual([...cache.store.keys()], [], 'none is left');
   for (const path of [...paths, '/u/octo/components/year.svg?year=2026']) assert.equal((await context.call(path)).status, 404, path);

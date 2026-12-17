@@ -5,7 +5,7 @@ import { boardSort, CHANGE_BASE, costBoard, modelBoard, providerBoard, type Boar
 import type { UserRow } from '../../server/db.ts';
 import { periodLabel, profileCount, REPO_URL, SITE, tokenColumnLabel } from '../../server/pages.ts';
 import {
-  BOARD_PAGE, personalRankings, publicRankings, rankBoard, rankingPage, rankingPeriod, rankingProvider,
+  BOARD_PAGE, personalBests, personalRankings, rankingModel, publicRankings, rankBoard, rankingPage, rankingPeriod, rankingProvider,
   type Board, type PersonalRankings, type PublicPosition, type RankingPeriod,
 } from '../../server/rankings.ts';
 import { costFigures, Figure, GitHubMark, ProviderLabel, share, Standings } from '../common.tsx';
@@ -26,13 +26,14 @@ const current = (active: boolean) => (active ? ('page' as const) : undefined);
 interface View {
   provider?: string | null;
   sort?: BoardSort;
+  model?: string | null;
   page?: number;
 }
 
 /** A board's address. The usual order and the first page are left out, so each view has one address. */
-function address(path: string, days: Days, { provider = null, sort = 'tokens', page = 1 }: View = {}): string {
+function address(path: string, days: Days, { provider = null, model = null, sort = 'tokens', page = 1 }: View = {}): string {
   const chosen = provider === null ? '' : `&provider=${encodeURIComponent(provider)}`;
-  return `${path}?days=${days}${chosen}${sort === 'cost' ? '&sort=cost' : ''}${page > 1 ? `&page=${page}` : ''}`;
+  return `${path}?days=${days}${chosen}${model ? `&model=${encodeURIComponent(model)}` : ''}${sort === 'tokens' ? '' : `&sort=${sort}`}${page > 1 ? `&page=${page}` : ''}`;
 }
 
 function PeriodNav({ period, link }: { period: RankingPeriod; link: (days: Days) => string }) {
@@ -56,7 +57,7 @@ function ViewNav({ days, everyone }: { days: Days; everyone: boolean }) {
 
 /** The days a period covers. Last month is over, so it does not run through today. */
 function Dates({ period }: { period: RankingPeriod }) {
-  if (period.days === 'all') return null;
+  if (period.days === 'all') return <p className="muted">Ranking windows use UTC reporting dates. Only lifetime token totals include undated usage.</p>;
   return <p className="muted">{`${period.start} through ${period.end} · Reporting dates ${period.days === 'last-month' ? '' : 'through today '}in UTC.`}</p>;
 }
 
@@ -130,6 +131,7 @@ function BoardPage({ period, viewer, origin, frame }: { period: RankingPeriod; v
       </div>
       <Dates period={period} />
       {frame.children}
+      <p className="muted">Figures reflect reported usage. Token volume does not measure developer productivity. <a href="/how-we-count#rankings">How rankings work</a></p>
       <Joining viewer={viewer} />
     </Layout>
   );
@@ -159,53 +161,70 @@ function Pager({ board, link }: { board: Board; link: (page: number) => string }
   );
 }
 
-const COST_NOTE = 'Estimated cost is what a profile’s logged responses would cost at public API list prices. It is not what anyone paid, because subscription plans pay differently. Only usage found in logs is priced, so it is lower than the cost on a profile’s own page when a tool reports more usage than its logs hold. A model without a list price adds its tokens here, but no cost.';
+const COST_NOTE = 'API-equivalent cost uses current public API list prices from LiteLLM. It covers logged responses with a known price. A ≥ marks a lower bound when logs or prices are missing. Subscription bills can differ. Coverage compares logged tokens with the reported total and priced tokens with the logs.';
+
+const SCORES: Record<BoardSort, string> = {
+  tokens: 'By tokens', cost: 'API-equivalent cost', output: 'Output tokens', 'active-days': 'Active days', streak: 'Longest streak',
+};
+
+const RULES: Record<BoardSort, string> = {
+  tokens: 'Input, output, cache reads and cache writes. Account-wide figures count once.',
+  cost: 'Only profiles with positive priced usage in their logs qualify.',
+  output: 'Output tokens in logged responses only. Missing logs are excluded.',
+  'active-days': 'Each date with positive usage counts once, across tools and machines.',
+  streak: 'The longest run of consecutive days with positive usage inside the window. Missing dates break a run.',
+};
 
 interface RankingsProps {
   period: RankingPeriod;
   board: Board | CostBoard;
+  sort: BoardSort;
+  model: string | null;
+  bests: Awaited<ReturnType<typeof personalBests>>;
   viewer: UserRow | null;
   provider: string | null;
   origin: string;
 }
 
 /** The board of public profiles, by tokens or by estimated cost. */
-function RankingsView({ period, board, viewer, provider, origin }: RankingsProps) {
+function RankingsView({ period, board, viewer, provider, origin, sort, model, bests }: RankingsProps) {
   const byCost = 'cost' in board;
-  const sort: BoardSort = byCost ? 'cost' : 'tokens';
-  const link = (view: View) => address('/rankings', period.days, { provider, sort, ...view });
+  const byDays = sort === 'active-days' || sort === 'streak';
+  const link = (view: View) => address('/rankings', period.days, { provider, model, sort, ...view });
   // Provider IDs are chosen by whoever uploads them, so only the known ones are offered to everyone.
   const offered = board.providers.map(({ tool }) => tool).filter((tool) => PROVIDERS.has(tool));
   if (provider !== null && !offered.includes(provider)) offered.push(provider);
   const showProviders = offered.length > 1 || provider !== null;
 
   const { rank, participants } = board.position;
-  const together = participants === 0 ? null
-    : byCost ? `${money((board as CostBoard).cost)} at list prices for ${compact(board.tokens)} logged tokens, from `
+  const together = participants === 0 || byDays ? null
+    : byCost ? `${board.partial ? '≥' : ''}${money(board.cost)} at list prices for ${compact(board.tokens)} logged tokens, from `
     : <><span title={`${commas(board.tokens)} tokens`}>{`${compact(board.tokens)} tokens`}</span>{' from '}</>;
   const elsewhere = board.viewerPage && board.viewerPage !== board.page
     ? <>{', '}<PageLink href={link({ page: board.viewerPage })}>{`on page ${commas(board.viewerPage)}`}</PageLink></>
     : null;
-  const place = !viewer ? null
+  const place = !viewer || (participants === 1 && rank !== null) ? null
     : rank === null ? ` · ${viewer.is_public ? 'No ranked usage in these periods.' : 'Your profile is private.'}`
     : <>{' · You are '}<strong>{`#${commas(rank)}`}</strong>{elsewhere}</>;
 
   const shown = board.users.length;
   const first = (board.page - 1) * BOARD_PAGE + 1;
-  const places = shown > 1 ? `Places ${commas(first)}–${commas(first + shown - 1)}` : shown === 1 ? `Place ${commas(first)}` : board.page > 1 ? `Page ${commas(board.page)}` : 'Places';
+  const places = participants === 1 && shown ? 'Reported activity' : shown > 1 ? `Places ${commas(first)}–${commas(first + shown - 1)}` : shown === 1 ? `Place ${commas(first)}` : board.page > 1 ? `Page ${commas(board.page)}` : 'Places';
   const table = shown === 0 && board.page > 1 ? (
     <>
       <p>{`There is no page ${commas(board.page)}. This board has ${plural(board.pages, 'page', 'pages')}.`}</p>
       <p><PageLink className="button" href={link({})}>Back to the first page</PageLink></p>
     </>
+  ) : shown === 0 && sort !== 'tokens' && !byCost ? (
+    <p>No qualifying dated activity for this period.</p>
   ) : shown === 0 && byCost ? (
     <p>No logged usage with a list price for this period.</p>
   ) : (
     <Standings
       rows={board.users}
       column="GitHub user"
-      tokenColumn={byCost ? 'Logged tokens' : tokenColumnLabel(period.days)}
-      profiles={{ viewer: viewer?.login ?? null, names: true, ...(byCost ? { cost: 'Estimated cost' } : {}) }}
+      tokenColumn={byCost ? 'Logged tokens' : sort === 'tokens' ? tokenColumnLabel(period.days) : sort === 'streak' ? 'Longest streak (days)' : SCORES[sort]}
+      profiles={{ viewer: viewer?.login ?? null, names: true, single: participants === 1, ...(byCost ? { cost: 'API-equivalent cost', coverage: board.coverage } : {}) }}
     />
   );
 
@@ -213,11 +232,9 @@ function RankingsView({ period, board, viewer, provider, origin }: RankingsProps
     <BoardPage period={period} viewer={viewer} origin={origin} frame={{
       path: '/rankings',
       title: 'Public token rankings',
-      lead: byCost
-        ? 'Published profiles, by what their logged AI usage would cost at public API list prices.'
-        : 'Published profiles, by AI tokens used: input, output, cache reads and cache writes.',
-      description: 'Published developer profiles ranked by AI token usage or its estimated cost: all time, the last 7 or 30 days, this month and last month.',
-      link: (days) => address('/rankings', days, { provider, sort }),
+      lead: `Published profiles · ${SCORES[sort]}. ${RULES[sort]}`,
+      description: 'Compare reported tokens, API-equivalent cost, output, active days and streaks across published profiles.',
+      link: (days) => address('/rankings', days, { provider, model, sort }),
       // Signed out, the second view would only lead to the sign-in page.
       views: viewer ? <ViewNav days={period.days} everyone /> : null,
       icons: showProviders ? offered : [],
@@ -233,10 +250,20 @@ function RankingsView({ period, board, viewer, provider, origin }: RankingsProps
               </nav>
             ) : null}
             <nav className="segments" aria-label="Rank by">
-              <PageLink href={link({ sort: 'tokens' })} aria-current={current(!byCost)}>By tokens</PageLink>
-              <PageLink href={link({ sort: 'cost' })} aria-current={current(byCost)}>By estimated cost</PageLink>
+              {(Object.keys(SCORES) as BoardSort[]).map(key => (
+                <PageLink key={key} href={link({ sort: key })} aria-current={current(sort === key)}>{SCORES[key]}</PageLink>
+              ))}
             </nav>
           </div>
+          <form className="inline" method="get" action="/rankings">
+            <input type="hidden" name="days" value={period.days} />
+            <input type="hidden" name="sort" value={sort} />
+            {provider ? <input type="hidden" name="provider" value={provider} /> : null}
+            <label>Model <input type="text" name="model" placeholder="Exact model ID" maxLength={120} defaultValue={model ?? ''} /></label>
+            <button>Filter</button>
+            {model ? <a href={link({ model: null })}>Clear model</a> : null}
+          </form>
+          <p className="muted">{model ? `Only logged responses for ${model} count. ` : ''}Published profiles need a positive score. Ties share a place (1, 1, 3). Missing dates add no usage. Output, active days and streaks are pilot boards.</p>
           <section className="panel">
             <PanelHead heading={`${places}${provider === null ? '' : ` · ${providerName(provider)}`}`}>
               {together}{profileCount(participants)}{place}
@@ -245,6 +272,15 @@ function RankingsView({ period, board, viewer, provider, origin }: RankingsProps
             <Pager board={board} link={(page) => link({ page })} />
           </section>
           {byCost ? <p className="muted">{COST_NOTE}</p> : null}
+          {participants < 3 ? (
+            <section className="panel">
+              <h2>Personal bests</h2>
+              {bests ? <p>Only you see these records · Best day {compact(bests.n)} tokens on {bests.day}, best seven days {compact(bests.week)} tokens, longest streak {bests.streak} days (UTC).</p>
+                : viewer ? <p>Sync dated usage to see your records here, even with a private profile.</p>
+                : <p><a href="/login">Sign in</a> to see your own best day, best week and longest streak.</p>}
+              <a className="button" href="/groups#start-group">Start a group and invite friends</a>
+            </section>
+          ) : null}
         </>
       ),
     }} />
@@ -386,7 +422,7 @@ function ModelsView({ period, board, viewer, origin }: ModelsProps) {
     { heading: 'Adoption', cell: (row) => <Figure short={percent(row.share)} /> },
     // On a phone the cost goes under the tokens, in place of their exact figure.
     { heading: 'Logged tokens', cell: (row) => <Figure short={compact(row.tokens)} exact={commas(row.tokens)} narrow={costFigures(row.cost)[0]} />, narrow: true },
-    { heading: 'Cost at list price', cell: (row) => { const [short, exact] = costFigures(row.cost); return <Figure short={short} exact={exact} />; } },
+    { heading: 'API-equivalent cost', cell: (row) => { const [short, exact] = costFigures(row.cost); return <Figure short={short} exact={exact} />; } },
   ];
   if (board.compared) columns.push({ heading: 'Change in profiles', cell: (row) => <ChangeFigure change={row.change} /> });
   const carrier = (row: Row) => `${percent(row.providerShare, 0)} via ${row.provider === null ? 'other tools' : providerName(row.provider)}`;
@@ -471,12 +507,15 @@ export const rankings: PageModule<RankingsProps> = {
   async load(input) {
     const { url, viewer, deps } = input;
     const period = periodOf(input);
-    const view = { viewerId: viewer?.id, provider: rankingProvider(url.searchParams.get('provider')), page: rankingPage(url.searchParams.get('page')) };
-    // Only the board by cost reads the logs and the prices. By tokens, a visit costs what it always has.
-    const board = boardSort(url.searchParams.get('sort')) === 'cost'
+    const model = rankingModel(url.searchParams.get('model'));
+    const sort = boardSort(url.searchParams.get('sort'));
+    const today = deps.now().toISOString().slice(0, 10);
+    const view = { viewerId: viewer?.id, provider: rankingProvider(url.searchParams.get('provider')), page: rankingPage(url.searchParams.get('page')), model, today };
+    const board = sort === 'cost'
       ? await costBoard(deps.db, await pricesOf(input), period, view)
-      : await rankBoard(deps.db, period, { kind: 'public' }, view);
-    return { props: { period, board, viewer, provider: view.provider, origin: url.origin } };
+      : await rankBoard(deps.db, period, { kind: 'public' }, { ...view, score: sort });
+    const bests = viewer && board.position.participants < 3 ? await personalBests(deps.db, viewer.id, today) : null;
+    return { props: { period, board, viewer, sort, bests, model, provider: view.provider, origin: url.origin } };
   },
   View: RankingsView,
 };

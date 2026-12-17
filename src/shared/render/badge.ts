@@ -36,7 +36,7 @@ export interface Badge {
 
 const LABELS: Record<BadgeMetric, string> = {
   tokens: 'AI tokens',
-  cost: 'API list price',
+  cost: 'API-equivalent cost',
   rank: 'oh-my-stats rank',
   contributions: 'contributions',
   streak: 'streak',

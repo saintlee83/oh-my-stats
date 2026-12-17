@@ -29,11 +29,11 @@ const HOW_WE_COUNT: ReadingPage = {
   description: `What the numbers on ${SITE} mean: tokens, cost at list price, contributions and rankings, and where each one stops being reliable.`,
   sections: [
     ['source', 'Where it comes from', `<p>Every number starts on your own machines. A small program, <code>oms</code>, runs on each computer you sign in. It reads the usage records your AI tools already keep there, and one machine with GitHub access walks your repositories.</p>
-<p><code>oms</code> keeps its own record, so your history survives when a tool deletes its logs. Only totals are uploaded. This server adds up what your machines send, and never sees a prompt, a response or a line of code.</p>
+<p><code>oms</code> keeps its own record, so your history survives when a tool deletes its logs. It uploads usage totals, machine details and timezone. Optional GitHub sync adds activity aggregates and public profile fields. This server adds up what your machines send, and never sees a prompt, a response or a line of code.</p>
 <p><code>oms</code> finds ${PROVIDERS.size} tools on its own: ${TOOLS}. Any other tool can be added with a <a href="${REPO_URL}#add-a-provider-with-jsonl">JSONL export</a>.</p>`],
     ['tokens', 'Tokens', `<p>A token total is the sum of four kinds: input, output, cache reads and cache writes. Lifetime totals and rankings include all four.</p>
 <p>Tools report these in different ways, and <code>oms</code> sorts them into the same four. For Gemini CLI, for example, cached input is counted once, tool-prompt tokens count as input and thinking tokens count as output. Where a tool gives one figure of its own, such as Codex’s account total, that figure is used as the tool reports it.</p>
-<p>The cache hit rate is cache reads as a share of input, cache reads and cache writes together. Response counts, and tokens per response, come only from local logs, with one count per model response.</p>`],
+<p>Non-cache tokens are input plus output. Cache-read share divides cache reads by all four known counts, including output. The cache hit rate is cache reads as a share of input, cache reads and cache writes together. Response counts, and tokens per response, come only from local logs, with one count per model response.</p>`],
     ['machines', 'How machines combine', `<p>Adding every number together would be wrong, because the sources have different reach.</p>
 <div class="table"><table><thead><tr><th>Source</th><th>Reach</th><th>Combined by</th></tr></thead><tbody>
 <tr><td>Claude Code’s lifetime statistics</td><td>One machine</td><td>Adding across machines</td></tr>
@@ -45,23 +45,27 @@ const HOW_WE_COUNT: ReadingPage = {
 <p>The split by machine is shown only to its owner. Account-wide tokens with no matching machine record are listed apart, as “No matching device”.</p>`],
     ['dated', 'Dated and undated usage', `<p>Charts, calendars, weekly figures and rankings over a number of days use dated usage: tokens that belong to a day.</p>
 <p>Logged usage is dated in the timezone of the machine that recorded it. Where a tool keeps daily figures of its own, those are used up to the last day they cover and logs fill in after that, because mixing the two would count the same usage twice.</p>
-<p>A tool’s lifetime figure can be larger than all its dated days together. The rest is undated: it counts in lifetime totals and the all-time ranking, and appears as “Earlier” in the token card’s table by month, but it is in no chart and no dated period. So a profile can rank on lifetime tokens and show nothing for the last 7 days.</p>`],
-    ['cost', 'Cost', `<p>Cost is what the usage would cost at public API list prices. It is not what was paid: subscription plans pay differently, so read it as a yardstick.</p>
+<p>A tool’s lifetime figure can be larger than all its dated days together. The rest is undated. It counts in lifetime totals and the all-time ranking, and appears as “Earlier” in the token card’s table by month, but it is in no chart and no dated period. So a profile can rank on lifetime tokens and show nothing for the last 7 days.</p>`],
+    ['shares', 'Period shares', `<p>On the dashboard and profile, the headline, activity bars, providers, models, token mix and API-equivalent cost follow one range. Dates are inclusive and end in the profile timezone. The calendar and monthly trends have independent date labels.</p>
+<p>Provider and model shares use all tokens in the range. “Model unknown” covers the remainder. When logged responses exceed the reported total because dates differ, the model chart explicitly uses known-model usage. The token mix also states its coverage. All calculations use the original counts before rounding.</p>
+<p>Insights compare adjacent periods of equal length, including the selected end date. A missing baseline or incomplete coverage prevents a growth percentage. Changes are ordered by absolute token difference. Only the owner sees devices.</p>`],
+    ['cost', 'API-equivalent cost', `<p>API-equivalent cost estimates usage at public API list prices. Subscription bills can differ.</p>
 <p>Prices come from <a href="https://github.com/BerriAI/litellm" rel="noopener">LiteLLM’s</a> community-maintained list, which this server fetches about once a day. The lookup covers the Claude, OpenAI and Gemini model families. Any other model still counts as usage and shows no price.</p>
 <p>Each kind of token has its own price. Where the list has no cache price for a model, cache reads and writes are priced as input.</p>
 <p>Cost is a minimum, marked ≥, whenever some tokens have no known model or price, because those are left out. Codex’s split by model comes from logs, so usage outside them shows as “Model unknown” and adds nothing to cost.</p>
 <p>The current list is applied to all usage, old and new. A price change moves the cost of past usage too.</p>`],
     ['contributions', 'Contributions', `<p>GitHub’s contribution API hides the breakdown of private work, even from your own token. So <code>oms</code> counts commits by walking each repository, on your machine, with a token that stays there.</p>
-<p>Private work is included because only numbers are uploaded, such as commits per month and lines per language. Private repository and organization names, commit messages and file paths stay on the machine.</p>
+<p>Private work is included in aggregate counts such as commits per month and lines per language. Private repository and organization names, commit messages and file paths stay on the machine.</p>
 <p>The headline count is the one on your GitHub graph. Commits, pull requests, reviews and issues are what could be itemized, and can add up to less: the graph also counts activity GitHub does not list per repository, such as work in repositories that were later deleted.</p>
 <p>Only default branches are walked, which matches how GitHub counts contributions. Line counts read the first 300 files of a commit, and a commit over 20,000 lines is treated as a bulk import.</p>`],
     ['rankings', 'Rankings', `<p>Rankings list published profiles only. Setting a profile to private removes it from them immediately.</p>
 <p>A profile is ranked when it has positive usage in the period. Equal totals share a place and the next place is skipped: 1, 1, 3.</p>
 <p>All time ranks lifetime totals, undated usage included. A period ranks dated usage: the last 7 or 30 days or this month, through today’s date in UTC, or the whole of last month. Your dashboard’s own windows end today in your timezone, so the two can differ by a day.</p>
 <p>Account-wide usage counts once in a profile’s score. Ranking by one provider counts that tool alone. On My rankings, a device is credited with the usage attributable to it, and only you see that table.</p>
-<p>Sorted by estimated cost, a profile is ranked by what its logged responses in the period would cost at public list prices. Only usage found in logs is priced, so the figure can be lower than the cost on the profile’s own page, and a model without a list price adds no cost.</p>
+<p>Output token rankings count logged output. An exact model filter also uses logs. Active days count distinct reporting dates with positive usage. Longest streak counts consecutive active dates inside the period. Missing dates add nothing and interrupt a streak. Only positive scores qualify. These comparisons describe reported usage. Token volume does not measure developer productivity.</p>
+<p>Sorted by API-equivalent cost, a profile is ranked by what its logged responses in the period would cost at public list prices. Only usage found in logs is priced, so the figure can be lower than the cost on the profile’s own page, and a model without a list price adds no cost.</p>
 <p>The providers board counts, for each tool <code>oms</code> reads on its own, the published profiles that used it in the period, and their share of all ranked profiles. The models board does the same from logged responses, and lists a model only when it has a public list price. Both compare a period with the stretch right before it, and give a percentage only when that stretch had at least 25 profiles, because a percentage on a small base says little.</p>
-<p>A group’s board ranks its members by the same score as the public rankings.</p>
+<p>A group’s board ranks members by tokens. Members can see each other’s usernames and period totals even with a private profile.</p>
 <p>Rankings rest on what each machine reports. The server checks that an upload is well formed and within limits. It cannot check that the usage happened, so read a ranking as what profiles report, not as an audit.</p>`],
     ['freshness', 'How fresh it is', `<p><code>oms</code> reads new log lines every 5 minutes and uploads once a day, so numbers can be up to a day behind. A machine that was asleep or offline catches up when it comes back. Run <code>oms sync</code> to update right away.</p>
 <p>GitHub numbers are collected by one machine at a time, when it uploads and the last collection is more than six hours old. With the daily upload, that is once a day.</p>
@@ -82,11 +86,11 @@ const PRIVACY: ReadingPage = {
   title: 'Privacy',
   lead: 'What this server stores, what stays on your machine, what publishing makes public, and how to remove it. The server is open source, so what this page says about the code can be checked there.',
   description: `What this ${SITE} server stores, what stays on your machine, what publishing makes public, its two cookies, and how to delete your data.`,
-  updated: '2026-11-24',
+  updated: '2026-12-17',
   sections: [
     ['summary', 'In short', `<ul>
-<li>Only totals leave your machine. Prompts, responses and code never do.</li>
-<li>Your profile is private until you publish it, and a private profile looks the same as one that doesn’t exist.</li>
+<li>Your code and prompts stay on your machine. Usage totals, machine metadata and timezone are uploaded. Optional GitHub activity adds aggregates and public profile fields.</li>
+<li>Your profile is private until you publish it, and a private profile looks the same as one that doesn’t exist. Members of groups you join can still see your username and period totals.</li>
 <li>Pages run only scripts from this server, which draw the site in your browser. The site has two sign-in cookies and no trackers.</li>
 <li>You can remove a machine or your whole account on your dashboard, and it is deleted at once.</li>
 </ul>`],
@@ -97,25 +101,25 @@ const PRIVACY: ReadingPage = {
 <li>The token that reads your repositories</li>
 </ul>
 <p>GitHub stats are aggregated on your machine first, so no commit-level data is sent. Emails are never uploaded.</p>
-<p><code>oms</code> keeps its own record of your usage, and its sign-in for this server, in <code>~/.oh-my-stats</code> on each machine. Run <code>oms preview</code> to see exactly what would be uploaded, without sending anything.</p>`],
+<p><code>oms</code> keeps its own record of your usage, and its sign-in for this server, in <code>~/.oh-my-stats</code> on each machine. Run <code>oms preview</code> to inspect usage totals and metadata before uploading. It excludes the separate GitHub activity upload.</p>`],
     ['stored', 'What this server stores', `<h3>Your account</h3>
 <p>Your GitHub user id, username, name and avatar address, as GitHub gives them when you sign in. Whether your profile is public. Your timezone. What you write in the profile header on your dashboard. When the account was created and last changed, and how many rows it uploaded today, which enforces the daily cap.</p>
 <p>The database has no place for an email address, a password or an IP address.</p>
 <h3>Sign-ins</h3>
 <p>For each website sign-in and each signed-in machine: a hash of its token, when it was created and when it expires. The tokens themselves are not stored.</p>
 <h3>Machines</h3>
-<p>For each machine: an id, its name, its platform, its version of <code>oms</code>, and when it was first and last seen. The id is a hash made on the machine from its hardware id, which itself never leaves it. The name is the machine’s own name unless you give it another.</p>
+<p>For each machine: an id, its name, its platform, its version of <code>oms</code>, when it was first and last seen, its last successful sync and a short reason if a usage upload failed. The id is a hash made on the machine from its hardware id, which itself never leaves it. The name is the machine’s own name unless you give it another.</p>
 <h3>Usage</h3>
 <p>For each machine, day, tool and model: input, output, cache-read and cache-write tokens, and the number of model responses. And each tool’s own lifetime figure as that machine last reported it, with its totals per model and per day where the tool gives them.</p>
 <h3>GitHub aggregates</h3>
-<p>One set of numbers per account, worked out on a machine. Among them: commits, pull requests, reviews and issues by month and year, when in the week you commit, lines per language, lines added and removed, streaks, times to merge and review, and counts of stars, followers and organizations. It holds no repository names. With it comes your public GitHub profile: name, bio, company, location and status.</p>
+<p>One optional set of numbers per account, worked out on a machine. On new connections, run <code>oms sync --github</code> to enable this. Already connected machines keep their previous behavior. Among them: commits, pull requests, reviews and issues by month and year, weekly contributions, annual streaks, commit counts by hour and year, top languages by year, lines per language, lines added and removed, streaks, times to merge and review, and counts of stars, followers and organizations. It holds no repository names. With it comes your public GitHub profile: name, bio, company, location and status.</p>
 <p>It also counts who you co-author commits with. AI assistants are named. Bots are too, except a custom bot in a private repo, because its name can include an organization’s. People are named only if they have a GitHub account and co-authored in a public repo, counting those public commits only, or if you list them in your <code>oms</code> settings. Everyone else is an anonymous count.</p>
 <h3>Groups</h3>
 <p>For each group you start: its name, its description, whether it is public, its invite code and when it was made. For each group you are in: that you are a member, and since when.</p>
 <h3>Not about you</h3>
 <p>A copy of the public price list, and a note of when one of your machines last took the job of collecting GitHub stats.</p>`],
     ['public', 'What publishing makes public', `<p>Nothing is public until you publish. A private profile and a missing one give the same answer: not found.</p>
-<p>Publishing shows anyone your GitHub username, name and avatar, your profile header, your token totals per tool, per model and per day with response counts and cost at list price, your GitHub aggregates as described above, your timezone, and your place in the public rankings.</p>
+<p>Publishing shows anyone your GitHub username, name and avatar, your profile header, your token totals per tool, per model and per day with response counts and API-equivalent cost, your GitHub aggregates as described above, your timezone, and your place in the public rankings.</p>
 <p>It also lists your profile’s address in this site’s <a href="/sitemap.xml">sitemap</a>, where search engines look for pages. Published images can be embedded on other sites, such as a GitHub README.</p>
 <p>Machine names and ids are never public, and neither is the split of your usage by machine. A public page says how many machines report a tool, not which.</p>
 <p>Provider and model names you upload appear on public pages, so choose public-facing names if you export usage of your own. You can publish and unpublish at any time, on your dashboard or with <code>oms publish</code> and <code>oms unpublish</code>.</p>`],
@@ -125,7 +129,7 @@ const PRIVACY: ReadingPage = {
 <li><code>oms_state</code> is set when you start signing in and removed when you finish, or after 10 minutes. It lets the server check that GitHub’s answer belongs to the sign-in you started, and, when you came from a group’s invite link, holds that address to return you to.</li>
 </ul>
 <p>Both are kept from scripts (<code>HttpOnly</code>) and travel only over HTTPS. With <code>SameSite=Lax</code>, another site can’t use them in a request of its own. They are sent from elsewhere only when you follow a link here.</p>
-<p>Pages run scripts from this server only. They draw the page in your browser and open some links without a reload. On the signed-in dashboard they also switch between sections and show the selected day’s token count, using data already on the page. The content policy runs a script only when it carries the code its page was sent with, allows images from GitHub’s avatar server, and blocks frames, external fonts and third-party scripts. There is no analytics code, no advertising and no tracking pixel.</p>`],
+<p>Pages run scripts from this server only. They draw the page in your browser and open some links without a reload. They also switch report sections, show day details, suggest an installer from your browser, copy text when you choose Copy, and render PNG downloads locally. The content policy runs a script only when it carries the code its page was sent with, allows images from GitHub’s avatar server, and blocks frames, external fonts and third-party scripts. There is no analytics code, no advertising and no tracking pixel.</p>`],
     ['others', 'Who else is involved', `<h3>GitHub, to sign in</h3>
 <p>On the website you are sent to GitHub to approve the sign-in. On a machine, <code>oms login</code> shows a code that you approve at GitHub. Either way the server only ever receives a token that proves who you are. It comes from a GitHub App with no permissions, so it can’t read your repositories. The server uses it once and doesn’t store it, and <code>oms</code> refuses to send a GitHub token with more access than that.</p>
 <h3>GitHub, for avatars</h3>
@@ -141,9 +145,9 @@ const PRIVACY: ReadingPage = {
     ['groups', 'What joining a group shows', `<p>Joining a group shows its members your GitHub username and your token total for each period its board covers, even while your profile is private. It shows no models, no day-by-day history and no machine names.</p>
 <p>A private group is shown to its members only. To anyone else it gives the same answer as a group that doesn’t exist. A public group can be opened by anyone and joined by any signed-in account; people outside it see only the members whose profiles are public.</p>
 <p>A group’s name and description are written by its owner and, for a public group, shown to everyone. When you leave a group, your totals stop showing there at once.</p>`],
-    ['caching', 'Caching and unpublishing', `<p>What public profile pages show is cached for 5 minutes by the host, and images for 5 minutes by the host and by browsers.</p>
+    ['caching', 'Caching and unpublishing', `<p>Public profile data is cached for 5 minutes by the host, and standard images for 5 minutes by the host and by browsers. Custom cards, Developer Wrapped images and private previews are served without caching.</p>
 <p>When you unpublish or delete your account, everything public about you answers “not found” from then on. The server removes your pages, your images and your sitemap entry from the cache at the location that handled the request. Copies at other locations and in browsers can stay visible for up to five minutes.</p>
-<p>Copies that others made are beyond this server’s reach. A search engine’s index, or an image proxy such as the one GitHub uses for READMEs, keeps what it fetched by its own rules.</p>`],
+<p>Unpublishing leaves group membership intact. Members can still see your username and period totals until you leave. Copies that others made are beyond this server’s reach. A search engine’s index, or an image proxy such as the one GitHub uses for READMEs, keeps what it fetched by its own rules.</p>`],
     ['deleting', 'Removing your data', `<h3>A machine</h3>
 <p>On your dashboard, under Machines, choose Remove. Its usage, its lifetime figures and its sign-in are deleted from the database at once, and <code>oms</code> on it is signed out at its next sync.</p>
 <h3>Your account</h3>

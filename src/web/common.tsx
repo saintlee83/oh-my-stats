@@ -1,5 +1,6 @@
+import { Command, Installer } from './copy.tsx';
 import type { CSSProperties } from 'react';
-import { commas, compact, money, providerName } from '../shared/format.ts';
+import { commas, compact, money, providerName, shareOf } from '../shared/format.ts';
 import { AVATARS, GITHUB_MARK, HOSTED_ORIGIN, type ProfileRows } from '../server/pages.ts';
 import { PROVIDER_ICONS } from '../server/provider-icons.ts';
 import type { Standing } from '../server/rankings.ts';
@@ -86,7 +87,7 @@ export function Standings({ rows, column, tokenColumn, profiles = null }: { rows
       <table className="standings">
         <thead>
           <tr>
-            <th className="rank">Rank</th>
+            {profiles?.single ? null : <th className="rank">Rank</th>}
             <th>{column}</th>
             <td className="meter" aria-hidden="true"></td>
             {byCost ? (
@@ -104,11 +105,15 @@ export function Standings({ rows, column, tokenColumn, profiles = null }: { rows
             const mine = profiles?.viewer?.toLowerCase() === row.label.toLowerCase();
             const login = encodeURIComponent(row.label);
             const handle = `@${row.label}`;
+            const coverage = profiles?.coverage?.[index];
+            const partial = coverage && (coverage.priced < coverage.logged || (coverage.reported !== null && coverage.logged < coverage.reported));
+            const cost = byCost ? costFigures(row.cost ?? 0).map(value =>
+              partial ? `≥${value === '<$0.01' ? '$' + row.cost : value}` : value) : [];
             return (
               <tr key={index} className={mine ? 'me' : undefined}>
-                <td className="rank">
+                {profiles?.single ? null : <td className="rank">
                   <span className="place" data-place={profiles && row.rank <= 3 ? row.rank : undefined}>{row.rank}</span>
-                </td>
+                </td>}
                 <td className="who">
                   {profiles ? (
                     <>
@@ -132,12 +137,18 @@ export function Standings({ rows, column, tokenColumn, profiles = null }: { rows
                   )}
                 </td>
                 <td className="meter" aria-hidden="true">
-                  <span style={share(score(row) / most)}></span>
+                  {profiles?.single ? null : <span style={share(score(row) / most)}></span>}
                 </td>
                 {byCost ? (
                   <>
                     <td className="num">
-                      <Figure {...figureOf(costFigures(row.cost ?? 0))} narrow={`${compact(row.tokens)} ${row.tokens === 1 ? 'token' : 'tokens'}`} />
+                      <Figure short={cost[0]} exact={cost[1]} narrow={`${compact(row.tokens)} ${row.tokens === 1 ? 'token' : 'tokens'}`} />
+                      {coverage ? (
+                        <small className="coverage" title={`${commas(coverage.priced)} priced · ${commas(coverage.logged)} logged${coverage.reported === null ? '' : ` · ${commas(coverage.reported)} reported`}`}>
+                          {coverage.reported === null ? 'Model logs only' : coverage.logged > coverage.reported ? 'Logs exceed reported total' : `${shareOf(coverage.logged / coverage.reported)} logged`}
+                          <br />{shareOf(coverage.priced / coverage.logged)} of logs priced
+                        </small>
+                      ) : null}
                     </td>
                     <td className="num wide">
                       <Figure short={compact(row.tokens)} exact={commas(row.tokens)} />
@@ -157,24 +168,43 @@ export function Standings({ rows, column, tokenColumn, profiles = null }: { rows
   );
 }
 
-const figureOf = ([short, exact]: [string, string]) => ({ short, exact });
-
-/** The same steps on every system but the first, so the reader picks theirs once. */
-export function InstallCommands({ origin }: { origin: string }) {
+export function InstallCommands({ origin, github = true }: { origin: string; github?: boolean }) {
   const login = `oms login${origin === HOSTED_ORIGIN ? '' : ` --server ${origin}`}`;
-  const pane = (install: string) => (
-    <pre>
-      <code>{`${install}\n${login}\noms service install`}</code>
-    </pre>
-  );
   return (
-    <div className="terminal" role="group" aria-label="Install commands">
-      <input type="radio" name="os" id="os-unix" defaultChecked />
-      <label htmlFor="os-unix">macOS and Linux</label>
-      <input type="radio" name="os" id="os-windows" />
-      <label htmlFor="os-windows">Windows</label>
-      {pane(`curl -fsSL ${origin}/install.sh | sh`)}
-      {pane(`irm ${origin}/install.ps1 | iex`)}
+    <div className="setup">
+      <ol className="setup-list">
+        <li><h3>Install oms</h3><Installer origin={origin} /></li>
+        <li>
+          <h3>Connect this machine</h3>
+          <p>Approve the code with the GitHub account you use here. Sign-in registers this machine’s name, hashed ID, platform and agent version. Repository access is optional.</p>
+          <Command text={login} />
+        </li>
+        <li><h3>Inspect the upload <small>Optional</small></h3><p>Check the next usage request, including totals and metadata, before sending it.</p><Command text="oms preview" /></li>
+        <li>
+          <h3>Sync once</h3>
+          <p>Send usage now, then <a href="/me">open your dashboard</a>. Repeat on each computer. Your first sync keeps your new profile private.</p>
+          <Command text="oms sync" />
+        </li>
+        <li>
+          <h3>Automate updates <small>Optional</small></h3>
+          <p>Read logs every 5 minutes and upload once a day by default. Run a manual sync for an immediate update.</p>
+          <Command text="oms service install" />
+        </li>
+        {github ? <li><GitHubSetup /></li> : null}
+      </ol>
+      <aside className="upload-note">
+        <h3>Your code and prompts stay on your machine.</h3>
+        <p>Run <code>oms preview</code> to inspect usage totals and metadata before uploading.</p>
+        <h3>Stored by this service</h3>
+        <ul>
+          <li>Token and response counts by date, tool and model, plus lifetime figures.</li>
+          <li>Machine name, hashed ID, platform, agent version, sync status and timezone.</li>
+          <li>GitHub account details. Optional repository sync adds activity totals and public profile fields in a separate upload.</li>
+        </ul>
+        <h3>Visible to others</h3>
+        <p>Publishing enables the public report, rankings and README images. Machine details stay private. Members of groups you join see your username and period totals even with a private profile.</p>
+        <a href="/privacy">Read the sharing rules</a>
+      </aside>
     </div>
   );
 }
@@ -182,21 +212,17 @@ export function InstallCommands({ origin }: { origin: string }) {
 export function GitHubSetup() {
   return (
     <details className="github-setup">
-      <summary>Add GitHub contribution stats (optional)</summary>
-      <p>
-        <code>oms login</code> is enough to sync AI usage. To include commits and other repository activity, set up the <a href="https://cli.github.com/">GitHub CLI</a> on one machine.
+      <summary>Add GitHub activity (optional)</summary>
+      <p id="github-setup">
+        <code>oms login</code> is enough for AI usage. Install <a href="https://cli.github.com/">GitHub CLI</a> on one computer for repository access.
       </p>
-      <ol>
-        <li>
-          Run <code>gh auth status</code> to check the active GitHub account. If you need to sign in, run <code>gh auth login</code> with the account you use for OMS.
-        </li>
-        <li>
-          Run <code>oms sync --github</code> to update your contribution stats now. <code>oms</code> uses the repository token on this machine to read from GitHub.
-        </li>
-        <li>
-          If the sync reports that your GitHub CLI login is missing <code>repo</code> or <code>read:org</code>, run <code>gh auth refresh -s repo,read:org</code>, approve the request, and retry the sync. The <code>repo</code> scope includes read and write access to repositories you can access. OMS uses it to read activity. The <code>read:org</code> scope allows reading organization and team membership.
-        </li>
-      </ol>
+      <Command text="gh auth status" />
+      <p>If signed out, sign in with the same account you used for oms.</p>
+      <Command text="gh auth login" />
+      <p>Collect available commits, pull requests, reviews and languages now and on future syncs. The repository token stays here.</p>
+      <Command text="oms sync --github" />
+      <p>Only if GitHub CLI reports missing scopes, refresh access and retry. <code>repo</code> grants read and write access. OMS reads activity. <code>read:org</code> reads organization and team membership.</p>
+      <Command text="gh auth refresh -s repo,read:org" />
     </details>
   );
 }

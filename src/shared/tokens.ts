@@ -1,5 +1,6 @@
 import type { LoggedMonth, ModelUsage, TokenMetrics, TokenToolRow, TokenYear } from './metrics.ts';
 import { costOf, findPrice } from './pricing.ts';
+import { hasModelName } from './series.ts';
 import { lastDays, nextDay, zoned } from './time.ts';
 import type { MachineUsage, PriceTable, TokenBreakdown, ToolTotals } from './types.ts';
 
@@ -38,7 +39,7 @@ function accountFigure(machines: MachineUsage[], tool: string): ToolTotals | nul
 }
 
 /** Each calendar year on its own: how much, on how many days, and with which models. */
-function yearsOf(dated: TokenMetrics['dated'], machines: MachineUsage[], prices: PriceTable): TokenYear[] {
+function yearsOf(dated: TokenMetrics['dated'], machines: MachineUsage[], prices: PriceTable, today: string): TokenYear[] {
   const years = new Map<number, TokenYear>();
   const yearOf = (date: string) => {
     const year = Number(date.slice(0, 4));
@@ -63,6 +64,7 @@ function yearsOf(dated: TokenMetrics['dated'], machines: MachineUsage[], prices:
   const logged = new Map<number, Map<string, { tool: string; model: string; usage: TokenBreakdown }>>();
   for (const machine of machines) {
     for (const [date, entries] of Object.entries(machine.days)) {
+      if (date > today) continue;
       const year = Number(date.slice(0, 4));
       // Logs from a year with no dated usage would describe a year the calendar doesn't show.
       const row = years.get(year);
@@ -129,6 +131,7 @@ export function computeTokens(
   };
   // What logged responses name a model for, each day. Maps, because a model's name is whatever an upload says.
   const dayModels = new Map<string, Map<string, number>>();
+  const breakdowns: TokenMetrics['breakdowns'] = {};
   const addDayModel = (date: string, model: string, value: number) => {
     const models = dayModels.get(date) ?? new Map<string, number>();
     models.set(model, (models.get(model) ?? 0) + value);
@@ -157,9 +160,10 @@ export function computeTokens(
   };
 
   for (const machine of machines) {
-    const summary = { id: machine.id, total: 0, last7: 0, last30: 0 };
+    const summary = { id: machine.id, total: 0, last7: 0, last30: 0, daily: {} as Record<string, number> };
     const machineMonths = new Map<string, number>();
     const addMachineDay = (date: string, value: number) => {
+      summary.daily[date] = (summary.daily[date] ?? 0) + value;
       if (window7.has(date)) summary.last7 += value;
       if (window30.has(date)) summary.last30 += value;
       machineMonths.set(date.slice(0, 7), (machineMonths.get(date.slice(0, 7)) ?? 0) + value);
@@ -181,14 +185,25 @@ export function computeTokens(
         const sum = tuple[0] + tuple[1] + tuple[2] + tuple[3];
         day[tool] = (day[tool] ?? 0) + sum;
         logDays.set(date, day);
-        if (sum > 0) addDayModel(date, model, sum);
+        if (sum > 0 && hasModelName(model)) addDayModel(date, model, sum);
+        const breakdown = breakdowns[date] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0, cost: 0, priced: 0 };
+        breakdown.input += tuple[0];
+        breakdown.output += tuple[1];
+        breakdown.cacheRead += tuple[2];
+        breakdown.cacheWrite += tuple[3];
+        breakdown.messages += tuple[4];
+        const price = findPrice(prices, model);
+        if (price) {
+          breakdown.priced += sum;
+          breakdown.cost += costOf(price, { input: tuple[0], output: tuple[1], cacheRead: tuple[2], cacheWrite: tuple[3] });
+        }
         const month = loggedMonths.get(date.slice(0, 7)) ?? new Map();
         loggedMonths.set(date.slice(0, 7), month);
         const counts = month.get(model) ?? [0, 0, 0, 0, 0];
         for (let index = 0; index < 5; index++) counts[index] += tuple[index];
         month.set(model, counts);
         if (window30.has(date)) {
-          last30Fresh += tuple[0] + tuple[1] + tuple[3];
+          last30Fresh += tuple[0] + tuple[1];
           const usage = responseUsage.get(tool) ?? { responses: 0, tokens: 0 };
           usage.responses += tuple[4];
           usage.tokens += sum;
@@ -307,7 +322,7 @@ export function computeTokens(
       return {
         tool,
         total,
-        fresh: own.reduce((sum, row) => sum + row.input + row.output + row.cacheWrite, 0),
+        fresh: own.reduce((sum, row) => sum + row.input + row.output, 0),
         cost: own.reduce((sum, row) => sum + (row.cost ?? 0), 0),
         unattributed: Math.max(0, total - known),
         scope,
@@ -357,7 +372,7 @@ export function computeTokens(
   const output = sum((row) => row.output);
   return {
     total: toolRows.reduce((total, row) => total + row.total, 0),
-    fresh: input + output + cacheWrite,
+    fresh: input + output,
     input,
     output,
     cacheRead,
@@ -373,16 +388,17 @@ export function computeTokens(
     daily: lastDays(today, 60).map((date) => ({ date, total: dayTotal(date), byTool: { ...days.get(date) }, byModel: modelsOn(date) })),
     dated,
     modelOnly,
-    years: yearsOf(dated, machines, prices),
+    years: yearsOf(dated.filter(day => day.date <= today), machines, prices, today),
     monthly: [...monthly.values()].sort((a, b) => a.month.localeCompare(b.month)),
     logged,
+    breakdowns,
     undated: toolRows.reduce((total, row) => total + Math.max(0, row.total - (datedByTool[row.tool] ?? 0)), 0),
     last30: {
       total: [...window30].reduce((total, date) => total + dayTotal(date), 0),
       fresh: last30Fresh,
       perCommit: commitsLast30 ? last30Fresh / commitsLast30 : null,
     },
-    firstDay: allDates[0] ?? null,
+    firstDay: dated[0]?.date ?? null,
     activeDays: allDates.filter((date) => dayTotal(date) > 0).length,
     peak,
     cacheShare: input + cacheRead + cacheWrite ? cacheRead / (input + cacheRead + cacheWrite) : 0,
