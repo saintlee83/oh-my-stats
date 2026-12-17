@@ -14,6 +14,7 @@ pub enum Reader {
     Claude,
     Codex,
     Gemini,
+    Antigravity,
     Pi,
     OhMyPi,
     Qwen,
@@ -40,6 +41,7 @@ impl Reader {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Gemini => "gemini",
+            Self::Antigravity => "agy",
             Self::Amp => "amp",
             Self::Cline => "cline-cli",
             Self::Copilot => "copilot-cli",
@@ -64,6 +66,8 @@ impl Reader {
         };
         match self {
             Self::Claude | Self::Pi | Self::Export => name.ends_with(".jsonl"),
+            Self::Antigravity => matches!(name, "transcript.jsonl" | "transcript_full.jsonl")
+                && path.parent().is_some_and(|dir| dir.ends_with(".system_generated/logs")),
             // OpenClaw counts a session's own file, and the file a deleted or reset session
             // is kept in, which can be compressed. A checkpoint is a copy, and a trajectory
             // is not a transcript.

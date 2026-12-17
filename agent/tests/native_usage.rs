@@ -211,6 +211,81 @@ fn native_history_replays_once_and_picks_up_new_usage() {
 }
 
 #[test]
+fn agy_keeps_rewound_calls_and_counts_each_step_once_across_transcripts() {
+    use std::io::Write;
+    let home = Home::new();
+    let brain = home.0.join(".gemini/antigravity-cli/brain");
+    let logs = brain.join("PRIVATE/.system_generated/logs");
+    let reply = json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE",
+        "created_at":"2025-01-01T14:59:59Z","model":"gemini-4-neon-high",
+        "input_tokens":7,"output_tokens":3,"cache_read_tokens":80,
+        "content":"PRIVATE","thinking":"PRIVATE","tool_calls":[{"args":{"text":"PRIVATE"}}]});
+    let summary = json!({"step_index":2,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE",
+        "created_at":"2025-01-01T15:00:00Z","input_tokens":90,"output_tokens":4});
+    write(&logs, "transcript.jsonl", &[reply.clone(), summary.clone()]);
+    write(&logs, "transcript_full.jsonl", &[reply.clone(), summary.clone()]);
+    // A separate conversation can start the same step in the very same second.
+    write(&brain, "child/.system_generated/logs/transcript_full.jsonl", std::slice::from_ref(&reply));
+    let first = json!({
+        "2025-01-01":{"agy/gemini-4-neon-high":[14,6,160,0,2]},
+        "2025-01-02":{"agy/unknown":[90,4,0,0,1]}
+    });
+    assert_eq!(preview(&home.0), first);
+    assert_eq!(preview(&home.0), first);
+
+    // /rewind reuses step 1. Don't advance past the new line until it is complete.
+    let mut next = reply.clone();
+    next["created_at"] = json!("2025-01-01T15:02:00Z");
+    let compact = logs.join("transcript.jsonl");
+    let mut file = fs::OpenOptions::new().append(true).open(&compact).unwrap();
+    write!(file, "{next}").unwrap();
+    assert_eq!(preview(&home.0), first);
+    writeln!(file).unwrap();
+    drop(file);
+    let mut updated = first;
+    updated["2025-01-02"]["agy/gemini-4-neon-high"] = json!([7,3,80,0,1]);
+    assert_eq!(preview(&home.0), updated);
+
+    // A fallback to the full transcript, with different byte offsets, adds no usage.
+    write(&logs, "transcript_full.jsonl", &[reply, summary, next]);
+    fs::remove_file(compact).unwrap();
+    assert_eq!(preview(&home.0), updated);
+    let db = fs::read(home.0.join(".oh-my-stats/agent.db")).unwrap();
+    assert!(!String::from_utf8_lossy(&db).contains("PRIVATE"));
+}
+
+#[test]
+fn agy_ignores_unfinished_steps_bad_counts_and_unrelated_files() {
+    let home = Home::new();
+    let logs = home.0.join(".gemini/antigravity-cli/brain/session/.system_generated/logs");
+    let reply = json!({"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE",
+        "created_at":"2025-01-01T15:00:00Z","model":"m","input_tokens":9,"output_tokens":2});
+    let mut invalid = Vec::new();
+    for (field, value) in [
+        ("type", json!("GENERIC")), ("source", json!("USER_EXPLICIT")),
+        ("status", json!("RUNNING")), ("status", json!("ERROR")),
+        ("created_at", json!("invalid")), ("step_index", json!(-1)),
+        ("input_tokens", json!(-1)), ("output_tokens", json!(null)),
+        ("cache_read_tokens", json!("100")), ("output_tokens", json!(1_000_000_000_000_001u64)),
+    ] {
+        let mut step = reply.clone();
+        step[field] = value;
+        invalid.push(step);
+    }
+    write(&logs, "transcript.jsonl", &invalid);
+    for name in ["chunks/transcript/00000000.jsonl", "backup/transcript.jsonl", "other.jsonl"] {
+        write(&logs, name, std::slice::from_ref(&reply));
+    }
+    write(&home.0, ".gemini/antigravity/brain/s/.system_generated/logs/transcript.jsonl", std::slice::from_ref(&reply));
+    assert_eq!(preview(&home.0), json!({}));
+    write(&logs, "transcript.jsonl", &[reply]);
+    write(&home.0, ".oh-my-stats/config.json", &[json!({"skipNativeLogs":["agy"]})]);
+    assert_eq!(preview(&home.0), json!({}));
+    write(&home.0, ".oh-my-stats/config.json", &[json!({"skipNativeLogs":["gemini"]})]);
+    assert_eq!(preview(&home.0), json!({"2025-01-02":{"agy/m":[9,2,0,0,1]}}));
+}
+
+#[test]
 fn old_responses_survive_upgrade_and_export_only_histories_are_collected_once() {
     let home = Home::new();
     let path = &home.0;

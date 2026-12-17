@@ -38,7 +38,7 @@ Sign in with GitHub, run `oms` on each computer, and see the result on your dash
 
 - **Continuous:** `oms` records usage in the background as you work, and keeps its own record, so history survives when AI tools delete their logs. It uploads once a day, and `oms sync` uploads right away.
 - **Multi-machine:** every computer signs in to the same account, and their numbers are combined correctly.
-- **Your tools:** Claude Code, Codex, Gemini CLI and [fourteen more](#automatically-collected-histories) are read on their own, and any other tool can report through a [JSONL file](#add-a-provider-with-jsonl).
+- **Your tools:** Claude Code, Codex, Gemini CLI and [fifteen more](#automatically-collected-histories) are read on their own, and any other tool can report through a [JSONL file](#add-a-provider-with-jsonl).
 - **Real numbers:** GitHub's contribution API hides private work, so commits are counted by walking each repository instead.
 - **Rankings and groups:** published profiles are [ranked](#token-rankings) by reported activity and API-equivalent cost, tools and models by how many people use them, and a [group](#groups) gives a team or a circle of friends a board of its own.
 - **Made for a README:** a dashboard image, eleven separate parts, a small card and a badge, in light and dark.
@@ -348,6 +348,7 @@ Besides Claude Code, Claude Desktop agent sessions, Codex and Gemini CLI, `oms` 
 
 | Provider ID | Default local source | Usage record |
 |---|---|---|
+| `agy` | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` | Antigravity CLI's completed model responses and context summaries that carry token counts. |
 | `amp` | `~/.local/share/amp/threads/T-*.json` | Assistant messages with token counts in locally stored threads. Older messages use the most recent prompt time or thread creation time. |
 | `cline-cli` | `~/.cline/data/sessions/**/*.messages.json` | Completed assistant turns with metrics in version 1 session snapshots. |
 | `copilot-cli` | `~/.copilot/session-state/**/events.jsonl` | Per-request `session.usage_record` entries. Shutdown totals and premium requests are skipped. |
@@ -364,6 +365,8 @@ Besides Claude Code, Claude Desktop agent sessions, Codex and Gemini CLI, `oms` 
 | `zed` | `threads/threads.db` in Zed's data folder | The running total of tokens that each agent thread keeps. |
 
 OpenCode, Amp, Goose, Kilo and Oh My Pi follow `XDG_DATA_HOME`. The readers also respect `PI_CODING_AGENT_DIR`, `QWEN_RUNTIME_DIR`, `QWEN_HOME`, `COPILOT_HOME`, `KIMI_CODE_HOME`, `HERMES_HOME`, `GOOSE_PATH_ROOT`, `OPENCLAW_STATE_DIR` and Cline's session/data directory overrides. On Windows, Goose keeps its database in `%APPDATA%\Block\goose\data\sessions`. SQLite sources are opened read-only, including committed changes in the write-ahead log. If a history is mirrored across computers or already covered by a custom exporter, set `skipNativeLogs` on the extra machine before its first scan.
+
+Antigravity CLI (`agy`) is counted separately from Gemini CLI. Its [transcripts](https://github.com/rimio-ai/rimz/blob/main/docs/externals/agent-adapter/antigravity-reference.md#transcripts) already separate cache reads from new input and include thinking in output. For each conversation, `oms` reads `transcript.jsonl` or, if missing or empty, `transcript_full.jsonl`. It skips the copies in `chunks/`. A completed `PLANNER_RESPONSE` or compaction `CHECKPOINT` counts once, even after switching files. Steps without token counts are skipped. Those without a model appear as “Model unknown”. Only local CLI transcripts are read.
 
 Hermes keeps cumulative counters per session and model. Each scan credits newly observed tokens and API calls to the latest recorded call's day. A first scan or a gap between scans can place several days of Hermes usage on one day. Zed is counted the same way, with the differences described below. In Copilot sessions without per-request token records and Amp installations without local thread snapshots, local history may be incomplete. Cursor CLI's ordinary saved chat transcripts do not provide a verified token breakdown for this reader. A custom exporter can supply measured usage through the format below.
 
@@ -419,7 +422,7 @@ To update a server, apply any new migrations before deploying: `npx wrangler d1 
 
 - **Claude Code has no account-wide figure** for individual plans in its docs, so a machine without `oms` isn't counted. Its statistics file isn't a public format, so a future version could change it. If it does, `oms` keeps the last known total and uses logs.
 - **Codex's account total** assumes all your machines use one Codex account.
-- **AI tools:** `oms` reads Claude Code, Claude Desktop agent sessions, Codex, Gemini CLI and the twelve histories listed above. Other providers can export usage events in JSONL.
+- **AI tools:** `oms` reads Claude Code, Claude Desktop agent sessions, Codex, Gemini CLI and the [histories listed above](#automatically-collected-histories). Other providers can export usage events in JSONL.
 - **Default branches only.** Commits still on other branches aren't walked, which matches how GitHub counts contributions. Your GitHub graph can show more than can be itemized, for example work in repositories that were later deleted.
 - **Churn reads the first 300 files of a commit**, and treats a commit over 20,000 lines as a bulk import. Change this with `maxCommitLines` in `~/.oh-my-stats/config.json`.
 - **On Windows**, Windows can't replace a running program. The install script and `oms update` stop `oms` and start it again for you, but with `cargo install`, run `oms service uninstall` first and `oms service install` afterwards. The folder where `oms` keeps its state is kept private by your user folder's permissions, rather than by its own.

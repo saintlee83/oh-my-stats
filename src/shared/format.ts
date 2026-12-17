@@ -144,7 +144,8 @@ export function table(rows: string[][], align: ('l' | 'r')[]): string[] {
 /** Every tool the agent reads on its own: its ID, and the name shown to people. */
 export const PROVIDERS: ReadonlyMap<string, string> = new Map([
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['gemini', 'Gemini CLI'],
-  ['amp', 'Amp'], ['cline-cli', 'Cline CLI'], ['copilot-cli', 'GitHub Copilot CLI'],
+  ['agy', 'Antigravity CLI'], ['amp', 'Amp'], ['cline-cli', 'Cline CLI'],
+  ['copilot-cli', 'GitHub Copilot CLI'],
   ['goose', 'Goose'], ['hermes-agent', 'Hermes Agent'], ['kilo-code', 'Kilo Code'],
   ['kimi-cli', 'Kimi Code CLI'], ['oh-my-pi', 'Oh My Pi'], ['openclaw', 'OpenClaw'],
   ['opencode', 'OpenCode'], ['pi', 'Pi'], ['qwen-code', 'Qwen Code'],

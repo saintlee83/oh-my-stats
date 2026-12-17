@@ -873,6 +873,27 @@ test('the Rust-generated GitHub snapshot uploads and renders on public routes', 
   }
 });
 
+test('Antigravity and Gemini CLI usage stay separate even when they name the same model', async () => {
+  const context = app();
+  const token = await signIn(context);
+  const usage = { ...upload(MACHINE_A), days: { '2026-11-09': {
+    'agy/gemini-4-neon-high': [7, 3, 80, 0, 1], 'agy/unknown': [90, 4, 0, 0, 1],
+    'gemini/gemini-4-neon-high': [12, 2, 0, 0, 1],
+  } } };
+  assert.equal((await context.call('/v1/usage', api(token, 'PUT', usage))).status, 200);
+  const me = await (await context.call('/v1/me', api(token, 'GET'))).json() as {
+    tokens: { tools: { tool: string; total: number; activity: { responses30: number } }[] };
+  };
+  assert.deepEqual(me.tokens.tools.map(t => [t.tool, t.total, t.activity.responses30]), [['agy', 184, 2], ['gemini', 14, 1]]);
+  const session = await webLogin(context);
+  const page = await (await context.call('/me', { headers: { cookie: session } })).text();
+  assert.ok(page.includes(`<td>${mark('agy')}Antigravity CLI</td>`));
+  assert.ok(page.includes(`<td>${mark('gemini')}Gemini CLI</td>`));
+  await context.call('/v1/me', api(token, 'PATCH', { public: true }));
+  const board = await (await context.call('/rankings/providers?days=7')).text();
+  assert.ok(board.includes(`href="/rankings?days=7&amp;provider=agy">${mark('agy')}Antigravity CLI</a>`));
+});
+
 test('custom provider usage reaches status, the private dashboard and the published table', async () => {
   const context = app();
   const token = await signIn(context);
