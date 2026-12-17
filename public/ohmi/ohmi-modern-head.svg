@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"
+     fill="none" role="img" aria-labelledby="ohmi-title">
+  <title id="ohmi-title">Ohmi (Modern Flat)</title>
+  <!-- Use in an img element: ohmi-modern-head.svg, #thinking, #done or #static. -->
+  <style>
+    #thinking:target ~ .ohmi-face .ohmi-gaze { transform: translate(10px, -6px); }
+    #thinking:target ~ .ohmi-face .ohmi-progress { display: inline; }
+    #done:target ~ .ohmi-face .ohmi-gaze { display: none; }
+    #done:target ~ .ohmi-face .ohmi-smile { display: inline; }
+    @media (prefers-reduced-motion: no-preference) {
+      .ohmi-blink { animation: ohmi-blink 5.2s ease-in-out infinite; }
+      #static:target ~ .ohmi-face .ohmi-blink { animation: none; }
+      #thinking:target ~ .ohmi-face .ohmi-gaze { animation: ohmi-look 3.6s ease-in-out infinite; }
+      .ohmi-progress circle { animation: ohmi-pulse 1.2s ease-in-out infinite; }
+      .ohmi-progress circle:nth-child(2) { animation-delay: .16s; }
+      .ohmi-progress circle:nth-child(3) { animation-delay: .32s; }
+      #done:target ~ .ohmi-face .ohmi-smile { animation: ohmi-lift .45s ease-out; }
+    }
+    @keyframes ohmi-blink {
+      0%, 48%, 52%, 100% { transform: scaleY(1); }
+      50% { transform: scaleY(.12); }
+    }
+    @keyframes ohmi-look {
+      0%, 40%, 100% { transform: translate(10px, -6px); }
+      48%, 90% { transform: translate(-10px, -6px); }
+    }
+    @keyframes ohmi-pulse {
+      0%, 58%, 100% { transform: translateY(0); opacity: .35; }
+      28% { transform: translateY(-5px); opacity: 1; }
+    }
+    @keyframes ohmi-lift {
+      0%, 100% { transform: translateY(0); }
+      44% { transform: translateY(-5px); }
+    }
+  </style>
+
+  <!-- URL fragments select a state without JavaScript. -->
+  <g id="static"/>
+  <g id="thinking"/>
+  <g id="done"/>
+
+  <!-- Flat geometric lightning antenna -->
+  <path fill="#39d353" d="M119 10H142C145 10 146.5 13.5 144.5 16L131 35H142C145 35 146.5 38.5 144.5 41L120 69H110L116 47H100C97 47 95.5 43.5 97.5 41L116 12C116.8 10.7 117.8 10 119 10Z"/>
+  <!-- Flat antenna base socket -->
+  <path fill="#30363d" d="M101 74V66C101 61 105 58 110 58H130C135 58 139 61 139 66V74Z"/>
+
+  <!-- Flat modern earpieces -->
+  <rect x="8" y="116" width="24" height="54" rx="12" fill="#39d353"/>
+  <rect x="208" y="116" width="24" height="54" rx="12" fill="#39d353"/>
+
+  <!-- Pure flat CRT head shell (no gradient, no bottom shadow chin) -->
+  <rect x="22" y="68" width="196" height="152" rx="46" fill="#f6f8fa" stroke="#1f2328" stroke-width="3"/>
+
+  <!-- Pure flat screen glass -->
+  <rect x="36" y="82" width="168" height="114" rx="32" fill="#0d1117"/>
+
+  <!-- Expressive face -->
+  <g class="ohmi-face">
+    <g class="ohmi-gaze">
+      <g transform="translate(120 139)">
+        <g class="ohmi-blink">
+          <rect x="-40" y="-22" width="18" height="44" rx="9" fill="#63ed8d"/>
+          <rect x="22" y="-22" width="18" height="44" rx="9" fill="#63ed8d"/>
+        </g>
+      </g>
+    </g>
+    <g class="ohmi-progress" display="none" fill="#63ed8d">
+      <circle cx="108" cy="177" r="3.5"/>
+      <circle cx="120" cy="177" r="3.5"/>
+      <circle cx="132" cy="177" r="3.5"/>
+    </g>
+    <g class="ohmi-smile" display="none" stroke="#63ed8d" stroke-width="12" stroke-linecap="round">
+      <path d="M74 146Q89 118 104 146M136 146Q151 118 166 146"/>
+    </g>
+  </g>
+
+  <!-- Three signature flat contribution pixels -->
+  <rect x="105" y="203" width="7" height="7" rx="2" fill="#1a7f37"/>
+  <rect x="116.5" y="203" width="7" height="7" rx="2" fill="#39d353"/>
+  <rect x="128" y="203" width="7" height="7" rx="2" fill="#58a6ff"/>
+</svg>

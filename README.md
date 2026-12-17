@@ -6,7 +6,7 @@
 
 <p align="center">
   Your AI usage and GitHub activity. One developer profile.<br>
-  <a href="https://ohmystats.dev">ohmystats.dev</a> · <a href="https://ohmystats.dev/demo">Explore a sample report</a>
+  <a href="https://ohmystats.dev">ohmystats.dev</a> · <a href="https://ohmystats.dev/demo">Explore Ohmi’s sample report</a>
 </p>
 
 <p align="center">

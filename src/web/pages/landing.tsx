@@ -3,7 +3,7 @@ import { landingBoard } from '../../server/app.ts';
 import type { UserRow } from '../../server/db.ts';
 import { profileCount, REPO_URL, SITE, type LandingBoard } from '../../server/pages.ts';
 import { commas, compact, PROVIDERS } from '../../shared/format.ts';
-import { InstallCommands, ProviderLabel, Standings } from '../common.tsx';
+import { InstallCommands, Ohmi, ProviderLabel, Standings } from '../common.tsx';
 import { Layout } from '../layout.tsx';
 import { PageLink } from '../link.tsx';
 import type { PageModule } from '../page.ts';
@@ -144,6 +144,7 @@ function ReportPreview({ preview, href }: { preview: LandingBoard['preview']; hr
   const peak = Math.max(1, ...days.map(row => row.total));
   return (
     <section className="report-peek" aria-label="Developer report preview">
+      <Ohmi />
       <header>
         <span>{login ? `Public report · @${login}` : 'Sample report · Illustrative data'}</span>
         <a href={href}>Open report <span aria-hidden="true">↗</span></a>

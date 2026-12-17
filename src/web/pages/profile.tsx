@@ -13,7 +13,7 @@ import { profileCount, SITE } from '../../server/pages.ts';
 import { projectedPosition } from '../../server/rankings.ts';
 import { commas } from '../../shared/format.ts';
 import { ActivityPanels, activityIcons, EmbedCode, UsageExplorer } from '../activity.tsx';
-import { Avatar, GitHubMark } from '../common.tsx';
+import { Avatar, GitHubMark, Ohmi } from '../common.tsx';
 import { CopyButton } from '../copy.tsx';
 import { Layout } from '../layout.tsx';
 import type { PageModule } from '../page.ts';
@@ -112,9 +112,9 @@ function ProfileView({ metrics, avatar, since, origin, viewer, search, mode, pro
       ) : null}
       {sample ? <p className="panel"><strong>Sample report</strong> · All activity and prices here are illustrative. This profile does not participate in rankings.</p> : null}
       <div className="profile">
-        <Avatar url={avatar} size={64} />
+        {sample ? <Ohmi avatar /> : <Avatar url={avatar} size={64} />}
         <div>
-          <h1>{sample ? 'Sample developer' : `@${person.login}`}</h1>
+          <h1>{sample ? person.name : `@${person.login}`}</h1>
           {about && !sample ? <p>{about}</p> : null}
           {role ? <p>{role}</p> : null}
           {person.bio ? <p>{person.bio}</p> : null}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { ReactElement } from 'react';
 import { PROVIDER_ICONS } from '../src/server/provider-icons.ts';
@@ -270,6 +271,23 @@ test('the landing page explains how it works in three steps and answers question
   assert.doesNotMatch(page, /<script/i);
   assert.equal(page.match(/<h1[ >]/g)?.length, 1);
   assert.match(page, /<h2>Numbers you can stand behind<\/h2>[\s\S]*<h2>Reads the tools you already use<\/h2>[\s\S]*<h2>What leaves your machine<\/h2>/, 'the sections it had are still there');
+});
+
+test('Ohmi uses the same head at every width and smiles only on the demo profile', async () => {
+  const { context } = await published();
+  const home = await text(context, '/');
+  assert.match(home, /Hi, I’m <strong>Ohmi!<\/strong>/);
+  const sources = [...home.matchAll(/(?:src|srcset)="(\/ohmi\/[^"]+)"/gi)].map(match => match[1]);
+  assert.deepEqual(sources, ['/ohmi/ohmi-modern-head.svg']);
+  const image = readFileSync(new URL('../public/ohmi/ohmi-modern-head.svg', import.meta.url), 'utf8');
+  assert.match(image, /<title[^>]*>Ohmi/);
+  const demo = await text(context, '/demo');
+  assert.match(demo, /src="\/ohmi\/ohmi-modern-head\.svg#done"/);
+  assert.match(demo, /<h1>Ohmi<\/h1>/);
+  assert.doesNotMatch(home + demo, /(?:src|srcSet)="\/promo\//i);
+  const real = await text(context, '/u/octo');
+  assert.match(real, /<h1>@octo<\/h1>/);
+  assert.doesNotMatch(real, /src="\/ohmi\//);
 });
 
 test('the landing page shows the mark of every tool oms reads beside its name', async () => {

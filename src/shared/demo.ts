@@ -84,6 +84,6 @@ export function sampleReport(now: Date): Metrics {
   const tokens = computeTokens([{ id: 'sample', days }], { 'claude-sonnet': price, 'gpt-5': price, 'gemini-pro': price }, 'UTC', now, github.commitsLast30);
   return {
     generatedDate: today, timezone: 'UTC', github, tokens,
-    profile: { login, name: 'Sample developer', title: null, company: null, location: null, bio: null, status: null, avatar: null },
+    profile: { login, name: 'Ohmi', title: null, company: null, location: null, bio: null, status: null, avatar: null },
   };
 }
