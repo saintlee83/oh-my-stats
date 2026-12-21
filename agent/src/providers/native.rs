@@ -95,12 +95,19 @@ pub fn line(reader: Reader, line: &str, path: &Path, offset: u64) -> Option<Usag
     if reader == Reader::OpenClaw {
         return openclaw(line, None);
     }
+    if reader == Reader::KimiLegacy {
+        return kimi_legacy(line);
+    }
     let row: Value = serde_json::from_str(line).ok()?;
     match (reader, row["type"].as_str()?) {
-        (Reader::Pi | Reader::OhMyPi, "message") if row["message"]["role"] == "assistant" => {
+        // Kimchi runs Pi itself, and Gajae-Code is built from Oh My Pi.
+        (Reader::Pi | Reader::Kimchi | Reader::OhMyPi | Reader::Gjc, "message")
+            if row["message"]["role"] == "assistant" =>
+        {
             let msg = &row["message"];
             // Oh My Pi stores zero for a time it does not know.
-            let sent = Some(&msg["timestamp"]).filter(|at| reader == Reader::Pi || **at != 0);
+            let pi = matches!(reader, Reader::Pi | Reader::Kimchi);
+            let sent = Some(&msg["timestamp"]).filter(|at| pi || **at != 0);
             let at = sent
                 .and_then(timestamp)
                 .or_else(|| timestamp(&row["timestamp"]))?;
@@ -185,6 +192,32 @@ pub fn line(reader: Reader, line: &str, path: &Path, offset: u64) -> Option<Usag
         }
         _ => None,
     }
+}
+
+/// Kimi CLI, before Kimi Code, logs each model step as a `StatusUpdate` and relays a
+/// subagent's inside a `SubagentEvent`, which is how its own statistics count them. A
+/// forked session starts with a copy of these lines, so a step is known by its time and
+/// response ID. The log does not name the model.
+fn kimi_legacy(line: &str) -> Option<UsageEvent> {
+    if !line.contains("token_usage") {
+        return None;
+    }
+    let row: Value = serde_json::from_str(line).ok()?;
+    let mut msg = &row["message"];
+    while msg["type"] == "SubagentEvent" {
+        msg = &msg["payload"]["event"];
+    }
+    if msg["type"] != "StatusUpdate" {
+        return None;
+    }
+    let step = &msg["payload"];
+    let at = DateTime::from_timestamp_micros((row["timestamp"].as_f64()? * 1e6) as i64)?;
+    let key = format!("{}:{}", row["timestamp"], step["message_id"].as_str().unwrap_or(""));
+    Tokens::parse(
+        &step["token_usage"],
+        ["input_other", "output", "input_cache_read", "input_cache_creation"],
+    )?
+    .event(Reader::KimiLegacy, key, at.to_rfc3339(), &Value::Null)
 }
 
 /// Read only the step metadata. The transcript also holds prompts, thoughts and tool results.

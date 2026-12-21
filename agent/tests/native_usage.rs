@@ -534,6 +534,80 @@ fn oh_my_pi_sessions_count_each_model_call_once() {
 }
 
 #[test]
+fn kimchi_and_gajae_code_sessions_count_each_reply_once() {
+    let home = Home::new();
+    let path = &home.0;
+    let at = "2025-01-01T18:00:00.000Z";
+    let ms: i64 = 1_735_754_400_000;
+    let header = json!({"type":"session","version":3,"id":"s","timestamp":at,"cwd":"/PRIVATE"});
+    let reply = |id: &str, sent: i64, input: u64| {
+        json!({"type":"message","id":id,"parentId":null,"timestamp":at,
+        "message":{"role":"assistant","content":"PRIVATE","provider":"p","model":"m","timestamp":sent,
+            "usage":{"input":input,"output":3,"cacheRead":4,"cacheWrite":5,"totalTokens":input + 12}}})
+    };
+    let kimchi = ".config/kimchi/harness/sessions/--PRIVATE--";
+    write(path, &format!("{kimchi}/2025-01-01T18-00-00-000Z_s.jsonl"), &[header.clone(), reply("aaaa1111", ms, 8)]);
+    // Gajae-Code copies a session from its earlier folder layout and keeps the original.
+    let gjc = ".gjc/agent/sessions";
+    let turn = reply("bbbb2222", ms, 10);
+    write(path, &format!("{gjc}/-PRIVATE-/2025-01-01T18-00-00-000Z_s.jsonl"), &[header.clone(), turn.clone()]);
+    write(path, &format!("{gjc}/v2-PRIVATE/2025-01-01T18-00-00-000Z_s.jsonl"), &[header.clone(), turn]);
+
+    let first = preview(path);
+    assert_eq!(
+        first,
+        json!({"2025-01-02":{"gajae-code/m":[10,3,4,5,1],"kimchi/m":[8,3,4,5,1]}})
+    );
+    assert_eq!(preview(path), first);
+
+    // A later reply, and one whose own time is unknown, are counted on the next scan.
+    write(
+        path,
+        &format!("{gjc}/v2-PRIVATE/2025-01-01T18-00-00-000Z_s.jsonl"),
+        &[header, reply("bbbb2222", ms, 10), reply("cccc3333", ms + 1, 1), reply("dddd4444", 0, 1)],
+    );
+    assert_eq!(
+        preview(path),
+        json!({"2025-01-02":{"gajae-code/m":[12,9,12,15,3],"kimchi/m":[8,3,4,5,1]}})
+    );
+}
+
+#[test]
+fn kimi_cli_status_updates_count_once_across_forks_and_subagents() {
+    let home = Home::new();
+    let path = &home.0;
+    let status = |id: Value, input: u64| {
+        json!({"type":"StatusUpdate","payload":{"context_usage":0.1,"message_id":id,"plan_mode":false,
+            "token_usage":{"input_other":input,"output":3,"input_cache_read":4,"input_cache_creation":5}}})
+    };
+    let meta = json!({"type":"metadata","protocol_version":"1.9"});
+    let turn = json!({"timestamp":1_735_754_400.25,"message":{"type":"TurnBegin","payload":{"user_input":"PRIVATE"}}});
+    let main = json!({"timestamp":1_735_754_401.5,"message":status(json!("chatcmpl-1"), 8)});
+    let relayed = json!({"timestamp":1_735_754_402.75,"message":{"type":"SubagentEvent","payload":{
+        "parent_tool_call_id":"t","agent_id":"a","subagent_type":"coder","event":status(json!("chatcmpl-2"), 2)}}});
+    let sessions = ".kimi/sessions/0123456789abcdef";
+    write(path, &format!("{sessions}/s1/wire.jsonl"), &[meta.clone(), turn.clone(), main.clone(), relayed.clone()]);
+    // The subagent's own log repeats what was relayed.
+    write(
+        path,
+        &format!("{sessions}/s1/subagents/a/wire.jsonl"),
+        &[meta.clone(), json!({"timestamp":1_735_754_402.7,"message":status(json!("chatcmpl-2"), 2)})],
+    );
+    // A fork starts with a copy of the session's lines.
+    write(path, &format!("{sessions}/s2/wire.jsonl"), &[meta.clone(), turn.clone(), main.clone()]);
+
+    let first = preview(path);
+    assert_eq!(first, json!({"2025-01-02":{"kimi-cli/unknown":[10,6,8,10,2]}}));
+    assert_eq!(preview(path), first);
+
+    // A step without a response ID, and one with no usage, on the next scan.
+    let later = json!({"timestamp":1_735_754_403.0,"message":status(Value::Null, 1)});
+    let empty = json!({"timestamp":1_735_754_404.0,"message":{"type":"StatusUpdate","payload":{"token_usage":null,"message_id":"x"}}});
+    write(path, &format!("{sessions}/s1/wire.jsonl"), &[meta, turn, main, relayed, later, empty]);
+    assert_eq!(preview(path), json!({"2025-01-02":{"kimi-cli/unknown":[11,9,12,15,3]}}));
+}
+
+#[test]
 fn kilo_steps_count_once_across_forks_and_long_turns() {
     let home = Home::new();
     let path = &home.0;

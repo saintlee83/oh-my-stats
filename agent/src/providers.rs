@@ -16,10 +16,13 @@ pub enum Reader {
     Gemini,
     Antigravity,
     Pi,
+    Kimchi,
     OhMyPi,
+    Gjc,
     Qwen,
     Copilot,
     Kimi,
+    KimiLegacy,
     Cline,
     Amp,
     OpenCode,
@@ -48,7 +51,9 @@ impl Reader {
             Self::Goose => "goose",
             Self::Hermes => "hermes-agent",
             Self::KiloCode | Self::Kilo => "kilo-code",
-            Self::Kimi => "kimi-cli",
+            Self::Gjc => "gajae-code",
+            Self::Kimi | Self::KimiLegacy => "kimi-cli",
+            Self::Kimchi => "kimchi",
             Self::OhMyPi => "oh-my-pi",
             Self::OpenClaw | Self::OpenClawDb => "openclaw",
             Self::OpenCode | Self::OpenCodeJson => "opencode",
@@ -65,7 +70,7 @@ impl Reader {
             return false;
         };
         match self {
-            Self::Claude | Self::Pi | Self::Export => name.ends_with(".jsonl"),
+            Self::Claude | Self::Pi | Self::Kimchi | Self::Gjc | Self::Export => name.ends_with(".jsonl"),
             Self::Antigravity => matches!(name, "transcript.jsonl" | "transcript_full.jsonl")
                 && path.parent().is_some_and(|dir| dir.ends_with(".system_generated/logs")),
             // OpenClaw counts a session's own file, and the file a deleted or reset session
@@ -102,6 +107,12 @@ impl Reader {
                         .ancestors()
                         .nth(2)
                         .is_some_and(|p| p.ends_with("agents"))
+            }
+            // A session's own log. A subagent's has its own folder, and its steps are
+            // already relayed into the session's log.
+            Self::KimiLegacy => {
+                name == "wire.jsonl"
+                    && path.ancestors().nth(3).is_some_and(|p| p.ends_with("sessions"))
             }
             Self::Amp => name.starts_with("T-") && name.ends_with(".json"),
             Self::Cline => name.ends_with(".messages.json"),

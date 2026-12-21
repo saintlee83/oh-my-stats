@@ -52,9 +52,14 @@ pub fn default_roots(skip_native_logs: &[String]) -> Result<LogRoots> {
         (Reader::Gemini, home.join(".gemini/tmp")),
         (Reader::Antigravity, home.join(".gemini/antigravity-cli/brain")),
         (Reader::Pi, pi.clone()),
+        (Reader::Kimchi, setting("KIMCHI_CODING_AGENT_DIR", home.join(".config/kimchi/harness")).join("sessions")),
+        // Gajae-Code moves its sessions to $XDG_DATA_HOME/gjc when that folder exists.
+        (Reader::Gjc, setting("GJC_CODING_AGENT_DIR", home.join(".gjc/agent")).join("sessions")),
+        (Reader::Gjc, data.join("gjc/sessions")),
         (Reader::Qwen, qwen.join("projects")),
         (Reader::Copilot, setting("COPILOT_HOME", home.join(".copilot")).join("session-state")),
         (Reader::Kimi, setting("KIMI_CODE_HOME", home.join(".kimi-code")).join("sessions")),
+        (Reader::KimiLegacy, setting("KIMI_SHARE_DIR", home.join(".kimi")).join("sessions")),
         (Reader::Cline, setting("CLINE_SESSION_DATA_DIR", cline.join("sessions"))),
         (Reader::Amp, data.join("amp/threads")),
         (Reader::OpenCode, data.join("opencode/opencode.db")),
@@ -333,7 +338,7 @@ fn read_file(store: &mut Store, file: &LogFile, path_hash: &str, tz: Tz, saved: 
         Reader::Claude => events.extend(parse_claude_line(line)),
         Reader::Codex => parse_codex_line(line, &mut cursor.codex, &mut chunk),
         Reader::Gemini => providers::read_gemini_line(line, &mut events),
-        Reader::Antigravity | Reader::Pi | Reader::Qwen | Reader::Kimi | Reader::Copilot | Reader::OpenClaw =>
+        Reader::Antigravity | Reader::Pi | Reader::Kimchi | Reader::Gjc | Reader::Qwen | Reader::Kimi | Reader::KimiLegacy | Reader::Copilot | Reader::OpenClaw =>
             events.extend(providers::native::line(file.reader, line, &file.path, start as u64 + position)),
         Reader::OhMyPi if providers::native::import_marker(line) => events.clear(),
         Reader::OhMyPi => events.extend(providers::native::line(file.reader, line, &file.path, start as u64 + position)),
