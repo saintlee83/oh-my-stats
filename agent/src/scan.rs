@@ -62,7 +62,6 @@ pub fn default_roots(skip_native_logs: &[String]) -> Result<LogRoots> {
         (Reader::KimiLegacy, setting("KIMI_SHARE_DIR", home.join(".kimi")).join("sessions")),
         (Reader::Cline, setting("CLINE_SESSION_DATA_DIR", cline.join("sessions"))),
         (Reader::Amp, data.join("amp/threads")),
-        (Reader::OpenCode, data.join("opencode/opencode.db")),
         (Reader::OpenCodeJson, data.join("opencode/storage/message")),
         (Reader::Hermes, hermes.join("state.db")),
         (Reader::Goose, goose.join("sessions/sessions.db")),
@@ -70,6 +69,22 @@ pub fn default_roots(skip_native_logs: &[String]) -> Result<LogRoots> {
         (Reader::Zed, zed.join("threads/threads.db")),
         (Reader::Export, state_dir()?.join("imports")),
     ]);
+    // A preview build of OpenCode keeps a database of its own per release channel, and
+    // OPENCODE_DB names another one, relative to OpenCode's data folder unless absolute.
+    let opencode = data.join("opencode");
+    let mut opencode_dbs = vec![opencode.join("opencode.db")];
+    for entry in fs::read_dir(&opencode).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if Reader::OpenCode.accepts(&path) && !opencode_dbs.contains(&path) {
+            opencode_dbs.push(path);
+        }
+    }
+    if let Some(db) = std::env::var_os("OPENCODE_DB").filter(|db| !db.is_empty() && db != ":memory:").map(|db| opencode.join(db))
+        && !opencode_dbs.contains(&db)
+    {
+        opencode_dbs.push(db);
+    }
+    roots.extend(opencode_dbs.into_iter().map(|db| (Reader::OpenCode, db)));
     if let Ok(profiles) = fs::read_dir(hermes.join("profiles")) {
         for profile in profiles.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
             roots.push((Reader::Hermes, profile.path().join("state.db")));

@@ -608,6 +608,25 @@ fn kimi_cli_status_updates_count_once_across_forks_and_subagents() {
 }
 
 #[test]
+fn opencode_channel_databases_count_and_a_copied_message_counts_once() {
+    let home = Home::new();
+    let path = &home.0;
+    let ms: i64 = 1_735_754_400_000;
+    let schema = "CREATE TABLE message (id TEXT, time_created INTEGER, data TEXT);";
+    let reply = |input: u64| json!({"role":"assistant","modelID":"m","tokens":{"input":input,"output":3,"cache":{"read":2,"write":1}}}).to_string();
+    let latest = database(path, ".local/share/opencode/opencode.db", schema);
+    latest.execute("INSERT INTO message VALUES ('a',?1,?2)", rusqlite::params![ms, reply(8)]).unwrap();
+    // A build from source is on the `local` channel, and a copy can hold the same message.
+    let local = database(path, ".local/share/opencode/opencode-local.db", schema);
+    local.execute("INSERT INTO message VALUES ('a',?1,?2)", rusqlite::params![ms, reply(8)]).unwrap();
+    local.execute("INSERT INTO message VALUES ('b',?1,?2)", rusqlite::params![ms, reply(5)]).unwrap();
+
+    let first = preview(path);
+    assert_eq!(first, json!({"2025-01-02":{"opencode/m":[13,6,4,2,2]}}));
+    assert_eq!(preview(path), first);
+}
+
+#[test]
 fn kilo_steps_count_once_across_forks_and_long_turns() {
     let home = Home::new();
     let path = &home.0;

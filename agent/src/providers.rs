@@ -116,7 +116,10 @@ impl Reader {
             }
             Self::Amp => name.starts_with("T-") && name.ends_with(".json"),
             Self::Cline => name.ends_with(".messages.json"),
-            Self::OpenCode => name == "opencode.db",
+            // One database per release channel, such as opencode-local.db for a source build.
+            Self::OpenCode => {
+                name == "opencode.db" || (name.starts_with("opencode-") && name.ends_with(".db"))
+            }
             Self::OpenCodeJson => name.starts_with("msg_") && name.ends_with(".json"),
             Self::Hermes => name == "state.db",
             Self::Goose => name == "sessions.db",
