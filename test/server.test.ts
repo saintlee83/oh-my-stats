@@ -75,9 +75,10 @@ test('two machines on one account combine correctly', async () => {
   await context.call('/v1/usage', api(desktop, 'PUT', { ...upload(MACHINE_B), totals: { codex: figure, claude: { scope: 'machine', total: 50, asOf: '2026-11-08' } } }));
   const me = (await (await context.call('/v1/me', api(laptop, 'GET'))).json()) as { tokens: { total: number; tools: { tool: string; total: number; machines: number }[] }; machines: unknown[] };
   assert.equal(me.machines.length, 2);
-  assert.equal(me.tokens.tools.find((row) => row.tool === 'claude')?.total, 150);
-  assert.equal(me.tokens.tools.find((row) => row.tool === 'codex')?.total, 500, 'counted once');
-  assert.equal(me.tokens.total, 650);
+  // Logs only: neither machine's Claude figure nor the shared Codex account figure is added in.
+  assert.equal(me.tokens.tools.find((row) => row.tool === 'claude')?.total, 20, 'each machine logged 10');
+  assert.equal(me.tokens.tools.find((row) => row.tool === 'codex')?.total, 0);
+  assert.equal(me.tokens.total, 20);
 });
 
 test('uploads are validated, because model names reach public pages', async () => {
@@ -909,7 +910,7 @@ test('custom provider usage reaches status, the private dashboard and the publis
   await check(await context.call('/u/octo'));
 });
 
-test('the owner can compare device periods and see lifetime usage with no matching device', async () => {
+test('the owner can compare device periods, and an account figure stays apart from them', async () => {
   const context = app();
   const a = await signIn(context);
   const b = await signIn(context, MACHINE_B, 'desktop-office');
@@ -921,18 +922,21 @@ test('the owner can compare device periods and see lifetime usage with no matchi
   }
   const me = await (await context.call('/v1/me', api(a, 'GET'))).json() as {
     machines: { id: string; tokens: number; last7: number; last30: number }[];
+    tokens: { total: number; tools: { tool: string; total: number; account: unknown; activity: unknown }[] };
   };
   assert.deepEqual(me.machines.map(m => [m.id, m.last7, m.last30, m.tokens]).sort(), [
     [MACHINE_A, 100, 100, 100], [MACHINE_B, 0, 50, 50],
   ]);
+  assert.equal(me.tokens.total, 150, 'the account figure adds nothing');
+  assert.deepEqual(me.tokens.tools, [{ tool: 'codex', total: 150, account: { total: 1000, asOf: '2026-11-09' }, machines: 2, activity: me.tokens.tools[0].activity }]);
   const cookie = await webLogin(context);
   const owner = await (await context.call('/me', { headers: { cookie } })).text();
   assert.match(owner, /Lifetime tokens/);
-  assert.match(owner, /No matching device[\s\S]*?>900<\/td><td class="num">850<\/td><td class="num">850<\/td>/);
+  assert.match(owner, /Codex reports 1,000 tokens lifetime across your account, through 2026-11-09\. That figure is in no total or ranking\./);
   await context.call('/v1/me', api(a, 'PATCH', { public: true }));
   for (const path of ['/u/octo', '/u/octo/dashboard.svg', '/u/octo/cards/tokens.txt']) {
     const published = await (await context.call(path)).text();
-    for (const privateValue of [SECRET_NAME, 'desktop-office', MACHINE_A, MACHINE_B, 'No matching device']) {
+    for (const privateValue of [SECRET_NAME, 'desktop-office', MACHINE_A, MACHINE_B]) {
       assert.ok(!published.includes(privateValue));
     }
   }
@@ -1053,7 +1057,7 @@ test('install commands are shown per system, each with the same next steps', asy
   }
 });
 
-test('rankings reconcile tool figures, respect visibility, and keep device and provider ranks personal', async () => {
+test('rankings count logs only, respect visibility, and keep device and provider ranks personal', async () => {
   const context = app({}, {
     'gh-token': octo, 'web-token': octo,
     alpha: { id: 2, login: 'alpha' }, beta: { id: 3, login: 'beta' }, hidden: { id: 4, login: 'secret-user' },
@@ -1093,18 +1097,20 @@ test('rankings reconcile tool figures, respect visibility, and keep device and p
   const week = await get(a);
   const row = (rank: number, label: string, tokens: number) => ({ rank, label, tokens });
   assert.deepEqual(week.period, { days: 7, start: '2026-11-03', end: '2026-11-09' });
-  assert.deepEqual(week.users, [row(1, 'alpha', 123), row(1, 'octo', 123), row(3, 'beta', 21)]);
-  assert.deepEqual(week.machines, [row(1, 'office-laptop', 44), row(2, 'studio-mac', 11)]);
-  assert.deepEqual(week.providers, [row(1, 'Codex', 95), row(2, 'Claude Code', 22), row(3, 'Pi', 6)]);
+  // The tool figures uploaded above add nothing: only logs count.
+  assert.deepEqual(week.users, [row(1, 'alpha', 123), row(2, 'octo', 36), row(3, 'beta', 21)]);
+  assert.deepEqual(week.machines, [row(1, 'office-laptop', 25), row(2, 'studio-mac', 11)]);
+  assert.deepEqual(week.providers, [row(1, 'Codex', 27), row(2, 'Pi', 6), row(3, 'Claude Code', 3)]);
   const lifetime = await get(a, '?days=all');
   const me = await (await context.call('/v1/me', api(a, 'GET'))).json() as { tokens: { total: number } };
   assert.deepEqual(lifetime.period, { days: 'all', start: null, end: null });
   assert.deepEqual(lifetime.users, [row(1, 'octo', me.tokens.total), row(2, 'alpha', 123), row(3, 'beta', 21)]);
-  assert.deepEqual(lifetime.providers, [row(1, 'Pi', 1045), row(2, 'Codex', 1009), row(3, 'Claude Code', 22)]);
-  assert.deepEqual(lifetime.machines, [row(1, 'office-laptop', 1083), row(2, 'studio-mac', 11)]);
+  assert.equal(me.tokens.total, 1075);
+  assert.deepEqual(lifetime.providers, [row(1, 'Pi', 1045), row(2, 'Codex', 27), row(3, 'Claude Code', 3)]);
+  assert.deepEqual(lifetime.machines, [row(1, 'office-laptop', 1064), row(2, 'studio-mac', 11)]);
   const month = await get(a, '?days=30');
-  assert.deepEqual(month.users[0], row(1, 'octo', 163));
-  assert.deepEqual(month.providers[1], row(2, 'Pi', 46));
+  assert.deepEqual(month.users[1], row(2, 'octo', 76));
+  assert.deepEqual(month.providers[0], row(1, 'Pi', 46));
   const beta = await get(betaToken, '?days=7&user=1');
   assert.deepEqual(beta.machines, [row(1, 'beta-device', 21)]);
 
@@ -1113,7 +1119,7 @@ test('rankings reconcile tool figures, respect visibility, and keep device and p
   const html = await board.text();
   assert.match(html, /aria-current="page">All time/);
   assert.match(html, /Lifetime tokens/);
-  assert.match(html, />2,076</);
+  assert.match(html, />1,075</);
   assert.match(html, /href="\/u\/octo"/);
   assert.doesNotMatch(html, /office-laptop|studio-mac|beta-device|secret-user/);
   assert.match(html, /3 ranked public profiles<\/p>/, 'signed out, the board names nobody');
@@ -1127,22 +1133,22 @@ test('rankings reconcile tool figures, respect visibility, and keep device and p
   const privateHtml = await privatePage.text();
   assert.match(privateHtml, /Tokens \(30 days\)/);
   assert.match(privateHtml, /All time<\/span><strong>#1<\/strong><span>of 3 ranked public profiles/);
-  assert.match(privateHtml, /Last 7 days<\/span><strong>#1<\/strong><span>of 3 ranked public profiles/);
+  assert.match(privateHtml, /Last 7 days<\/span><strong>#2<\/strong><span>of 3 ranked public profiles/);
   assert.match(privateHtml, /office-laptop[\s\S]+studio-mac[\s\S]+My providers/);
   assert.doesNotMatch(privateHtml, /<span class="place" data-place|avatars\.githubusercontent\.com\/office/, 'devices and providers get no medals or avatars');
   assert.match(privateHtml, /<a href="\/rankings\?days=30">Everyone<\/a><a href="\/me\/rankings\?days=30" aria-current="page">Mine<\/a>/);
   const own = await (await context.call('/rankings?days=7', { headers: { cookie } })).text();
-  assert.match(own, /3 ranked public profiles · You are <strong>#1<\/strong>/);
+  assert.match(own, /3 ranked public profiles · You are <strong>#2<\/strong>/);
   assert.match(own, /<tr class="me">[\s\S]*?<b>Octo Cat<\/b><small>@octo<\/small><\/span><\/a><span class="badge">You<\/span>/, 'the viewer finds their own row');
   assert.equal(own.match(/class="me"/g)?.length, 1);
-  assert.match(await (await context.call('/me/rankings', { headers: { cookie } })).text(), />1,083</);
+  assert.match(await (await context.call('/me/rankings', { headers: { cookie } })).text(), />1,064</);
   await context.call('/v1/me', api(a, 'PATCH', { public: false }));
   assert.doesNotMatch(await (await context.call('/rankings')).text(), /href="\/u\/octo"/);
   assert.match(await (await context.call('/rankings', { headers: { cookie } })).text(), /2 ranked public profiles · Your profile is private\./);
   assert.match(await (await context.call('/me/rankings', { headers: { cookie } })).text(), /<strong>—<\/strong><span>Unranked · 2 ranked public profiles[\s\S]*Your profile is private\./);
   assert.deepEqual((await get(a)).machines, week.machines, 'private owners keep their own rankings');
   await context.call('/me/machines/' + MACHINE_B + '/delete', webPost(cookie, ''));
-  assert.deepEqual((await get(a)).machines, [row(1, 'office-laptop', 44)]);
+  assert.deepEqual((await get(a)).machines, [row(1, 'office-laptop', 25)]);
 });
 
 test('weekly card, day drilldown and provider shares agree across private and public pages', async () => {
@@ -1224,7 +1230,7 @@ test('the public board ranks one provider at a time, with the scores each profil
   assert.match(profile, /<a class="badge" href="\/rankings">#2 of 3 ranked public profiles, by lifetime AI tokens<\/a>/);
 });
 
-test('a profile can rank on lifetime figures even when it has no recent usage', async () => {
+test('a profile ranks on old logs even when it has no recent usage, and tool figures add nothing', async () => {
   const context = app();
   const token = await signIn(context);
   const uploadResult = await context.call('/v1/usage', api(token, 'PUT', {
@@ -1242,13 +1248,13 @@ test('a profile can rank on lifetime figures even when it has no recent usage', 
   await context.call('/v1/me', api(token, 'PATCH', { public: true }));
   const me = await (await context.call('/v1/me', api(token, 'GET'))).json() as { tokens: { total: number } };
   const lifetime = await (await context.call('/v1/rankings?days=all', api(token, 'GET'))).json();
-  assert.equal(me.tokens.total, 134);
+  assert.equal(me.tokens.total, 20);
   assert.deepEqual(lifetime, {
     period: { days: 'all', start: null, end: null },
     position: { days: 'all', rank: 1, participants: 1 },
     users: [{ rank: 1, label: 'octo', tokens: me.tokens.total }],
-    providers: [{ rank: 1, label: 'Codex', tokens: 99 }, { rank: 2, label: 'Claude Code', tokens: 35 }],
-    machines: [{ rank: 1, label: SECRET_NAME, tokens: 35 }],
+    providers: [{ rank: 1, label: 'Claude Code', tokens: 20 }],
+    machines: [{ rank: 1, label: SECRET_NAME, tokens: 20 }],
   });
   assert.match(await (await context.call('/rankings?days=30')).text(), /No token usage for this period/);
 });
@@ -1263,7 +1269,7 @@ test('empty ranking pages, invalid periods, and access limits', async () => {
   assert.equal((await app({ allow: async () => false }).call('/rankings')).status, 429);
 });
 
-test('public rankings limit tied profiles deterministically and use the latest cutoff for equal lifetime reports', async () => {
+test('public rankings limit tied profiles deterministically and ignore tool figures', async () => {
   const context = app();
   const db = context.deps.db as ReturnType<typeof testDb>;
   db.raw.exec(`
@@ -1275,6 +1281,7 @@ test('public rankings limit tied profiles deterministically and use the latest c
     INSERT INTO usage_daily
     SELECT id,'a','2026-11-08','codex','m',25,0,0,0,1 FROM users;
     INSERT INTO machines (user_id,id,name,created_at,last_seen_at) VALUES ('1','b','Second','2026-11-01','2026-11-01');
+    INSERT INTO usage_daily VALUES ('1','b','2026-11-08','codex','m',75,0,0,0,1);
     INSERT INTO tool_totals VALUES
       ('1','a','codex','{"scope":"account","total":200,"asOf":"2026-11-06","daily":{"2026-11-06":30}}','2026-11-09'),
       ('1','b','codex','{"scope":"account","total":200,"asOf":"2026-11-09","daily":{"2026-11-08":70}}','2026-11-09');

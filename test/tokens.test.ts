@@ -5,7 +5,7 @@ import { renderDashboard } from '../src/shared/render/svg.ts';
 import { computeTokens } from '../src/shared/tokens.ts';
 import { monthlyRecap, providerMix, weeklyUsage } from '../src/shared/insights.ts';
 import { usageBetween, usageWindow } from '../src/shared/usage.ts';
-import type { MachineUsage, PriceTable, ToolTotals } from '../src/shared/types.ts';
+import type { MachineUsage, PriceTable, UsageTuple } from '../src/shared/types.ts';
 import { displayWidth } from '../src/shared/format.ts';
 import { githubMetrics } from './fixtures.ts';
 
@@ -48,62 +48,50 @@ const desktop = (): MachineUsage => ({
   },
 });
 
-test('per-machine figures add up across machines', () => {
+test('totals come from logs only: a Claude figure adds nothing, a Codex account figure is shown apart', () => {
   const tokens = compute([laptop(), desktop()]);
-  assert.equal(tool(tokens, 'claude').total, 1208, '1000 + 200, plus 8 logged since');
-  assert.equal(tool(tokens, 'claude').scope, 'machine');
+  const strip = (machine: MachineUsage): MachineUsage => ({ ...machine, totals: undefined });
+  const bare = compute([strip(laptop()), strip(desktop())]);
+  assert.deepEqual([tokens.total, tokens.dated, tokens.monthly], [bare.total, bare.dated, bare.monthly], 'no tool figure changes a total or a day');
+  assert.equal(tokens.total, 49);
+  assert.equal(tool(tokens, 'claude').total, 18, '10 + 5 + 3 logged, never the 600 a day its figure says');
+  assert.equal(tool(tokens, 'claude').account, null);
   assert.equal(tool(tokens, 'claude').machines, 2);
-  assert.equal(tokens.models.find((row) => row.model === 'claude-opus-5-5')?.total, 1208);
-});
-
-test('an account figure counts once, however many machines report it', () => {
-  const tokens = compute([laptop(), desktop()]);
-  assert.equal(tool(tokens, 'codex').total, 511, '500 once, plus 11 logged since on both machines');
-  assert.equal(tool(tokens, 'codex').scope, 'account');
-  assert.equal(tokens.monthly.find((row) => row.month === '2026-08')?.byTool.codex, 100, 'daily figures are not doubled');
-  assert.equal(tokens.total, 1719);
+  assert.equal(tool(tokens, 'codex').total, 31, '10 + 7 + 10 + 4');
+  assert.deepEqual(tool(tokens, 'codex').account, { total: 500, asOf: '2026-11-08' });
+  assert.equal(tokens.monthly.find((row) => row.month === '2026-08'), undefined, 'account days are no dated usage');
+  assert.deepEqual(tokens.dated.find((row) => row.date === '2026-10-20')?.byTool, { claude: 10, codex: 20 });
 });
 
 test('a machine that lags behind cannot lower an account figure', () => {
   const behind = desktop();
   behind.totals!.codex = { scope: 'account', total: 300, asOf: '2026-10-01', daily: { '2026-08-01': 90 } };
-  const tokens = compute([laptop(), behind]);
-  assert.equal(tool(tokens, 'codex').total, 511);
-  assert.equal(tokens.monthly.find((row) => row.month === '2026-08')?.byTool.codex, 100);
+  assert.deepEqual(tool(compute([laptop(), behind]), 'codex').account, { total: 500, asOf: '2026-11-08' });
 });
 
-test('model split comes from logs on every machine, and the rest has no known model', () => {
+test('model split comes from logs on every machine', () => {
   const tokens = compute([laptop(), desktop()]);
   assert.equal(tokens.models.find((row) => row.model === 'gpt-6-astra')?.total, 31, '10 + 7 + 10 + 4');
-  assert.equal(tool(tokens, 'codex').unattributed, 480);
-  assert.equal(tokens.unattributed, 480);
-  assert.equal(tool(tokens, 'claude').unattributed, 0);
-});
-
-test('a machine without a figure still counts through its logs', () => {
-  const logsOnly: MachineUsage = { id: 'c'.repeat(16), days: { '2026-11-01': { 'claude/claude-opus-5-5': [10, 10, 0, 0, 1] } } };
-  const tokens = compute([laptop(), logsOnly]);
-  assert.equal(tool(tokens, 'claude').total, 1025, '1005 from the figure machine, 20 from logs');
-  assert.equal(tool(tokens, 'claude').machines, 2);
+  assert.equal(tokens.models.reduce((sum, row) => sum + row.total, 0), tokens.total);
 });
 
 test('tokens per machine add up for the owner view', () => {
   const tokens = compute([laptop(), desktop()]);
   const ids = tokens.machines.map((row) => row.id);
   assert.deepEqual(ids.sort(), ['a'.repeat(16), 'b'.repeat(16)]);
-  assert.equal(tokens.machines.find((row) => row.id === 'a'.repeat(16))?.total, 1022, 'its Claude figure, its Codex logs');
+  assert.equal(tokens.machines.find((row) => row.id === 'a'.repeat(16))?.total, 32, 'its own logs');
 });
 
-test('months and undated usage add up to the total', () => {
+test('months add up to the total', () => {
   const tokens = compute([laptop(), desktop()]);
   const months = tokens.monthly.reduce((sum, row) => sum + row.total, 0);
-  assert.equal(months + tokens.undated, tokens.total);
-  assert.deepEqual(tokens.monthly.find((row) => row.month === '2026-10')?.byTool, { claude: 750, codex: 400 });
+  assert.equal(months, tokens.total);
+  assert.deepEqual(tokens.monthly.find((row) => row.month === '2026-10')?.byTool, { claude: 10, codex: 20 });
 });
 
 test('cost covers what is known, and an account total adds no invented cost', () => {
   const tokens = compute([laptop(), desktop()]);
-  assert.equal(tokens.cost, 228 + 17, 'tokens with a known model and price only');
+  assert.equal(tokens.cost, 10 + 17, 'logged input and output at the list price');
   assert.deepEqual(tokens.unpricedModels, []);
 });
 
@@ -111,8 +99,6 @@ test('with logs alone, machines simply add up', () => {
   const machine = (id: string): MachineUsage => ({ id, days: { '2026-11-01': { 'claude/claude-opus-5-5': [1, 2, 3, 4, 1] } } });
   const tokens = compute([machine('a'.repeat(16)), machine('b'.repeat(16))]);
   assert.equal(tokens.total, 20);
-  assert.equal(tool(tokens, 'claude').scope, 'logs');
-  assert.equal(tokens.undated, 0);
 });
 
 test('no data at all means no token metrics', () => {
@@ -150,18 +136,16 @@ test('every day with usage is kept, and each year is summed up on its own', () =
       ...days(['2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02', '2026-01-03', '2026-03-10'], [1, 1, 8, 0, 2]),
       '2026-03-11': { 'claude/claude-opus-5-5': [2, 2, 16, 0, 3], 'codex/gpt-6-astra': [5, 0, 0, 0, 1], 'local-ai/unpriced': [70, 0, 0, 0, 1] },
     },
-    // Dated by the tool itself, with no log behind it: it counts toward the year, but names no model.
-    totals: { gemini: { scope: 'machine', total: 300, asOf: '2024-05-02', daily: { '2024-05-01': 100, '2024-05-02': 200, '2024-05-03': 0 } } },
   }]);
   assert.deepEqual(tokens.dated.map((day) => [day.date, day.total]), [
-    ['2024-05-01', 100], ['2024-05-02', 200], ['2025-12-30', 10], ['2025-12-31', 10],
+    ['2025-12-30', 10], ['2025-12-31', 10],
     ['2026-01-01', 10], ['2026-01-02', 10], ['2026-01-03', 10], ['2026-03-10', 10], ['2026-03-11', 95],
   ], 'days without usage are left out');
   assert.deepEqual(tokens.dated.at(-1)?.byTool, { claude: 20, codex: 5, 'local-ai': 70 });
   assert.equal(tokens.dated.reduce((sum, day) => sum + day.total, 0), tokens.monthly.reduce((sum, month) => sum + month.total, 0));
 
-  assert.deepEqual(tokens.years.map((row) => row.year), [2026, 2025, 2024], 'newest first');
-  const [y2026, y2025, y2024] = tokens.years;
+  assert.deepEqual(tokens.years.map((row) => row.year), [2026, 2025], 'newest first');
+  const [y2026, y2025] = tokens.years;
   assert.deepEqual([y2026.total, y2026.activeDays, y2026.bestStreak, y2026.messages], [135, 5, 3, 13]);
   assert.deepEqual(y2026.peak, { date: '2026-03-11', total: 95 });
   assert.deepEqual(y2026.byTool, { claude: 60, codex: 5, 'local-ai': 70 });
@@ -170,18 +154,14 @@ test('every day with usage is kept, and each year is summed up on its own', () =
   ]);
   assert.equal(y2026.cost, 12 + 5, 'input and output of the priced models; the unpriced one adds nothing');
   assert.deepEqual([y2025.total, y2025.activeDays, y2025.bestStreak], [20, 2, 2], 'a run across New Year is cut at the year');
-  assert.deepEqual([y2024.total, y2024.activeDays, y2024.bestStreak, y2024.messages, y2024.models.length, y2024.cost], [300, 2, 2, 0, 0, 0]);
 });
 
 test('each day names the models its logs name, and a model reached through two tools counts once', () => {
   const tokens = compute([laptop(), desktop()]);
   const day = (date: string) => tokens.dated.find((row) => row.date === date)!;
-  // October 20 is counted by the tools themselves: 600 and 150 by Claude Code on two machines, 400 by Codex.
-  // Its models come from the logs, which hold less.
-  assert.deepEqual([day('2026-10-20').total, day('2026-10-20').byTool], [1150, { claude: 750, codex: 400 }]);
+  assert.deepEqual([day('2026-10-20').total, day('2026-10-20').byTool], [30, { claude: 10, codex: 20 }]);
   assert.deepEqual(day('2026-10-20').byModel, { 'claude-opus-5-5': 10, 'gpt-6-astra': 20 });
   assert.deepEqual(day('2026-11-09').byModel, { 'claude-opus-5-5': 8, 'gpt-6-astra': 11 }, 'both machines’ logs together');
-  assert.deepEqual(day('2026-08-01').byModel, {}, 'a day only a tool’s own figure covers names no model');
   assert.deepEqual(tokens.daily.at(-1), { date: '2026-11-09', total: 19, byTool: { claude: 8, codex: 11 }, byModel: { 'claude-opus-5-5': 8, 'gpt-6-astra': 11 } });
 
   // A name from an upload may be one that every object has. It is counted like any other.
@@ -189,31 +169,14 @@ test('each day names the models its logs name, and a model reached through two t
   assert.deepEqual(Object.entries(odd.dated[0].byModel), [['constructor', 3], ['toString', 4]]);
 });
 
-test('a logged response keeps its model when the tool’s own figures put its tokens on the day before', () => {
-  // Claude counted 1,000 tokens on the 8th, through the 9th. Its log dates 100 of them on the 9th.
-  const tokens = compute([{
-    id: 'a'.repeat(16),
-    days: { '2026-11-09': { 'claude/claude-opus-5-5': [100, 0, 0, 0, 1] } },
-    totals: { claude: { scope: 'machine', total: 1000, asOf: '2026-11-09', daily: { '2026-11-08': 1000 } } },
-  }]);
-  assert.deepEqual(tokens.dated.map((day) => [day.date, day.total, day.byModel]), [['2026-11-08', 1000, {}]], 'the figure wins, so the 9th has no usage of its own');
-  assert.deepEqual(tokens.modelOnly, [{ date: '2026-11-09', byModel: { 'claude-opus-5-5': 100 } }]);
-
-  const week = usageWindow(tokens, 7);
-  assert.deepEqual([week.total, week.activeDays, week.named], [1000, 1, 100], 'the period’s tokens and days are the figure’s');
-  assert.deepEqual(week.models, [{ key: 'claude-opus-5-5', tokens: 100, share: 0.1 }, { key: 'Model unknown', tokens: 900, share: 0.9 }], 'logged responses and the unknown remainder add up to the total');
-  assert.deepEqual(usageBetween(tokens, 'before', 'Before', '2026-11-01', '2026-11-08').models, [{ key: 'Model unknown', tokens: 1000, share: 1 }], 'outside the log’s date only the reported figure is known');
-  // A day with usage keeps its models on the day itself, and is not listed twice.
-  assert.deepEqual(compute([laptop()]).modelOnly, []);
-});
-
-test('undated account totals do not invent weekly growth or monthly activity', () => {
+test('an account figure alone invents no usage, weekly growth or monthly activity', () => {
   const tokens = compute([{ id: 'one', days: {}, totals: { codex: { scope: 'account', total: 12345, asOf: null } } }]);
   assert.equal(weeklyUsage(tokens).changePercent, null);
   assert.equal(weeklyUsage(tokens).topIncrease, null);
   assert.deepEqual(providerMix(tokens).rows, []);
   assert.equal(monthlyRecap({ ...metricsFor([]), tokens }).tokens, null);
-  assert.deepEqual(tokens.unassigned, { total: 12345, last30: 0, last7: 0 });
+  assert.equal(tokens.total, 0);
+  assert.deepEqual(tool(tokens, 'codex').account, { total: 12345, asOf: null });
 });
 
 test('new weekly activity without baseline history does not claim a measured provider increase', () => {
@@ -240,8 +203,8 @@ const metricsFor = (machines: MachineUsage[], github = githubMetrics()) => ({
 });
 
 test('every card fits the pinned preview, at any scale', () => {
-  const huge: ToolTotals = { scope: 'machine', total: 40_660_000_000_000, asOf: null, models: { 'claude-opus-5-5-with-a-long-suffix': [1e12, 1e12, 3e13, 1e12] } };
-  const cards = buildCards(metricsFor([{ id: 'a'.repeat(16), days: {}, totals: { claude: huge, codex: { scope: 'account', total: 26_310_000_000_000, asOf: null } } }]));
+  const huge = { '2026-11-09': { 'claude/claude-opus-5-5-with-a-long-suffix': [1e12, 1e12, 3e13, 1e12, 1] as UsageTuple } };
+  const cards = buildCards(metricsFor([{ id: 'a'.repeat(16), days: huge, totals: { codex: { scope: 'account', total: 26_310_000_000_000, asOf: null } } }]));
   assert.equal(cards.length, 7);
   for (const card of cards) {
     assert.ok(card.hero.length <= CARD_LINES, card.key);
@@ -254,11 +217,11 @@ test('cards and the dashboard state how far each number reaches', () => {
   const metrics = metricsFor([laptop(), desktop()]);
   const tokensCard = buildCards(metrics).find((card) => card.key === 'tokens')!;
   const text = cardContent(tokensCard, '2026-11-09');
-  assert.match(text, /its own statistics, 2 machines/);
-  assert.match(text, /your account, every device/);
-  assert.match(text, /Model unknown/);
+  assert.match(text, /local logs, 2 machines/);
+  assert.match(text, /500 to 2026-11-08/, 'the account figure, apart from the total');
+  assert.doesNotMatch(text, /Model unknown/);
   const svg = renderDashboard(metrics);
-  assert.ok(svg.includes('Claude Code on 2 machines, Codex across the account'));
+  assert.ok(svg.includes('Codex from logs on 2 machines, Claude Code from logs on 2 machines'));
   assert.ok(!/NaN|undefined|Infinity/.test(svg));
 });
 
@@ -294,7 +257,7 @@ test('provider activity compares disjoint weeks and averages only logged respons
   assert.deepEqual(tool(metrics, 'gemini').activity, { last7: 35, previous7: 5, activeDays30: 4, responses30: 4, tokensPerResponse30: 10 });
   assert.equal(tool(metrics, 'gemini').cost, 136);
   assert.equal(tool(metrics, 'codex').activity.tokensPerResponse30, null);
-  assert.equal(tool(metrics, 'codex').activity.last7, 50);
+  assert.equal(tool(metrics, 'codex').activity.last7, 0, 'its account days are no activity');
   const other: MachineUsage = { id: 'two', days: { '2026-11-09': {
     'local/one': [1, 0, 0, 0, 1], 'second/two': [2, 0, 0, 0, 1], 'third/three': [3, 0, 0, 0, 1],
   } } };
@@ -303,18 +266,16 @@ test('provider activity compares disjoint weeks and averages only logged respons
   assert.match(buildCards(rendered).find(c => c.key === 'tokens')!.details.join('\n'), /PROVIDER ACTIVITY[\s\S]*Gemini CLI/);
 });
 
-test('device periods use local Codex logs and each machine’s own Claude daily figures', () => {
+test('device periods use each machine’s own logs', () => {
   const a = laptop();
   a.days['2026-10-01'] = { 'pi/local': [50, 0, 0, 0, 1] };
   a.days['2026-11-10'] = { 'pi/local': [9, 0, 0, 0, 1] };
   const b = desktop();
-  // A machine-wide lifetime figure without a model split still belongs to it.
-  b.totals!.claude = { scope: 'machine', asOf: '2026-11-08', total: 200, daily: { '2026-10-20': 150 } };
   const metrics = compute([a, b]);
-  // Each month holds the dated tokens a machine counted, as its last 7 and 30 days do.
+  // Each month holds the dated tokens a machine logged, as its last 7 and 30 days do.
   assert.deepEqual(metrics.machines, [
-    { id: a.id, total: 1081, last7: 12, last30: 622, daily: { '2026-10-01': 50, '2026-10-20': 610, '2026-11-09': 12, '2026-11-10': 9 }, monthly: [{ month: '2026-10', total: 660 }, { month: '2026-11', total: 21 }] },
-    { id: b.id, total: 217, last7: 7, last30: 167, daily: { '2026-10-20': 160, '2026-11-09': 7 }, monthly: [{ month: '2026-10', total: 160 }, { month: '2026-11', total: 7 }] },
+    { id: a.id, total: 91, last7: 12, last30: 32, daily: { '2026-10-01': 50, '2026-10-20': 20, '2026-11-09': 12, '2026-11-10': 9 }, monthly: [{ month: '2026-10', total: 70 }, { month: '2026-11', total: 21 }] },
+    { id: b.id, total: 17, last7: 7, last30: 17, daily: { '2026-10-20': 10, '2026-11-09': 7 }, monthly: [{ month: '2026-10', total: 10 }, { month: '2026-11', total: 7 }] },
   ]);
-  assert.equal(metrics.total - metrics.machines.reduce((s, row) => s + row.total, 0), 480);
+  assert.equal(metrics.total, metrics.machines.reduce((s, row) => s + row.total, 0));
 });

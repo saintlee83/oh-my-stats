@@ -39,7 +39,7 @@ interface ProfileProps extends Shown {
 /** Keep the public cache independent of the selected period and free of machine records. */
 async function shown(user: UserRow, deps: Deps): Promise<Shown> {
   const [{ metrics }, rank] = await Promise.all([buildMetrics(user, deps), user.is_public ? lifetimePosition(user, deps) : null]);
-  const tokens = metrics.tokens ? { ...metrics.tokens, machines: [], unassigned: { total: 0, last7: 0, last30: 0 } } : null;
+  const tokens = metrics.tokens ? { ...metrics.tokens, machines: [] } : null;
   return { metrics: { ...metrics, tokens, rank }, avatar: user.avatar_url, since: user.created_at };
 }
 

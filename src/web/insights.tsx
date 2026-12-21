@@ -62,7 +62,7 @@ export function Insights({ metrics, query, machines }: { metrics: Metrics; query
   const link = (start: string, end: string, anchor: string) => `?range=custom&from=${start}&to=${end}#${anchor}`;
   const git = github ? <GitHubChange github={github} href={machines ? '#github' : '#github-months'} /> : null;
   if (!tokens || !current?.range || !comparison) return git ?? <p>Insights need dated activity.</p>;
-  const { prior, before, now, change, growth, missingHistory, partialLogs, providers, models } = comparison;
+  const { prior, before, now, change, growth, missingHistory, providers, models } = comparison;
   const range = current.range, earlier = prior.range!;
   const currentLink = (anchor: string) => link(range.start, range.end, anchor);
   const stats = [
@@ -80,7 +80,6 @@ export function Insights({ metrics, query, machines }: { metrics: Metrics; query
         {selected?.error ? <p role="alert">{selected.error}</p> : null}
         <p>{range.start} – {range.end} vs {earlier.start} – {earlier.end} · {timezone}</p>
         {missingHistory ? <p className="coverage-note">Missing history · Dated usage starts {tokens.firstDay}. The earlier period may be incomplete.</p> : null}
-        {partialLogs ? <p className="coverage-note">Partial coverage · Models and responses use logs. They cover {commas(now.known)} vs {commas(current.total)} reported tokens in the selected period and {commas(before.known)} vs {commas(prior.total)} in the prior period. Provider reporting dates can differ.</p> : null}
         {range.end === generatedDate ? <p className="muted">Today is in progress. Machines may still upload more activity.</p> : null}
         <p className="insight-total"><strong>{compact(current.total)} tokens</strong> · {signed(change)} {prior.total === 0 && current.total > 0 ? '· New activity' : growth !== null ? `(${growth > 0 ? '+' : ''}${percent(growth)})` : ''}</p>
         <p>Reported totals · {commas(current.total)} vs {commas(prior.total)} tokens</p>

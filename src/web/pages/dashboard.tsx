@@ -119,7 +119,7 @@ function OverviewSummary({ metrics, days, period }: { metrics: Metrics; days: Da
         {period?.range ? <p className="summary-note">{period.range.start} – {period.range.end} · {timezone}</p> : null}
         {tokens?.total ? (
           <p className="summary-note" title={commas(tokens.total)}>
-            {compact(tokens.total)} lifetime tokens{tokens.undated ? ` · ${commas(tokens.undated)} undated` : ''}
+            {compact(tokens.total)} lifetime tokens
           </p>
         ) : null}
       </div>
@@ -193,7 +193,6 @@ function DashboardView({ user, machines, metrics, parts, origin, manual, groups,
   const syncLabel = lastSync ? new Date(lastSync).toLocaleString('en-US', {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: user.timezone, timeZoneName: 'short',
   }) : '';
-  const unassigned = tokens && Object.values(tokens.unassigned).some((n) => n > 0) ? tokens.unassigned : null;
 
   const overview = (
     <>
@@ -242,20 +241,11 @@ function DashboardView({ user, machines, metrics, parts, origin, manual, groups,
             <thead><tr><th>Name</th><th>Platform</th><th className="num">Tokens · last 7d</th><th className="num">Tokens · last 30d</th><th className="num">Lifetime tokens</th><th>Last successful sync</th><th></th></tr></thead>
             <tbody>
               <MachineRows machines={machines} tokens={tokens} />
-              {unassigned ? (
-                <tr>
-                  <td colSpan={2}>No matching device</td>
-                  <td className="num">{commas(unassigned.last7)}</td>
-                  <td className="num">{commas(unassigned.last30)}</td>
-                  <td className="num">{commas(unassigned.total)}</td>
-                  <td colSpan={2}></td>
-                </tr>
-              ) : null}
             </tbody>
           </table>
         </div>
         <p className="muted">Last 7 days from {addDays(metrics.generatedDate, -6)} and last 30 days from {addDays(metrics.generatedDate, -29)}, both through {metrics.generatedDate} · {metrics.timezone}. Sync times use UTC.</p>
-        <p className="muted">Scheduled uploads run once a day by default. Run <code>oms sync</code> on a machine to update it now. Account-wide usage is attributed using local logs. Unmatched usage stays in the account total. Removing a machine deletes its data and signs it out.</p>
+        <p className="muted">Scheduled uploads run once a day by default. Run <code>oms sync</code> on a machine to update it now. Removing a machine deletes its data and signs it out.</p>
         {!github && !setup ? <GitHubSetup /> : null}
       </div>
       {tokens ? <MachineMonths tokens={tokens} names={names} timezone={metrics.timezone} /> : null}

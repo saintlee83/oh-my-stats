@@ -182,7 +182,7 @@ function modelShares(counts: Map<string, number>, total: number) {
   return { models, named };
 }
 
-function summed(days: Day[], modelOnly: TokenMetrics['modelOnly'] = []) {
+function summed(days: Day[]) {
   const byTool = new Map<string, number>();
   const byModel = new Map<string, number>();
   let total = 0;
@@ -193,16 +193,13 @@ function summed(days: Day[], modelOnly: TokenMetrics['modelOnly'] = []) {
     for (const [tool, count] of Object.entries(day.byTool)) byTool.set(tool, (byTool.get(tool) ?? 0) + count);
     for (const [model, count] of Object.entries(day.byModel)) byModel.set(model, (byModel.get(model) ?? 0) + count);
   }
-  for (const day of modelOnly) {
-    for (const [model, count] of Object.entries(day.byModel)) byModel.set(model, (byModel.get(model) ?? 0) + count);
-  }
   return { total, busiest, activeDays: days.length, providers: shares(byTool), ...modelShares(byModel, total) };
 }
 
 /** The dated days from `start` through `end`, added up. */
 export function usageBetween(tokens: TokenMetrics, key: string, label: string, start: string, end: string): UsagePeriod {
   const inside = (day: { date: string }) => day.date >= start && day.date <= end;
-  const { total, busiest, activeDays, providers, models, named } = summed(tokens.dated.filter(inside), tokens.modelOnly.filter(inside));
+  const { total, busiest, activeDays, providers, models, named } = summed(tokens.dated.filter(inside));
   return { key, label, range: { start, end, days: (time(end) - time(start)) / 86_400_000 + 1 }, total, activeDays, top: topOf(providers), busiest, providers, models, named };
 }
 
@@ -240,7 +237,7 @@ export function usagePeriods(tokens: TokenMetrics): UsagePeriod[] {
   return ['all', '30', '7', 'month', 'last-month', '90', 'year'].map(key => presetPeriod(tokens, key)!);
 }
 
-/** How the tokens with a known breakdown split. Totals a tool reports without one are not in `known`. */
+/** How the tokens split by kind. */
 export function tokenMix(tokens: Pick<Breakdown, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>) {
   const counts = [
     ['input', 'Input', tokens.input], ['output', 'Output', tokens.output],

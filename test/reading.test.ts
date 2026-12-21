@@ -78,8 +78,7 @@ test('how we count says what each number is and where it stops being reliable', 
   const page = await text(app(), '/how-we-count');
   for (const fact of [
     'input, output, cache reads and cache writes',
-    'Adding across machines', 'Counting once',
-    'The rest is undated',
+    'Every total, chart and ranking is built from local logs', 'counts in no total or ranking',
     'at public API list prices', 'Subscription bills can differ', 'Cost is a minimum, marked ≥',
     'Private work is included in aggregate counts',
     'Rankings list published profiles only', 'positive usage', '1, 1, 3', 'today’s date in UTC',
@@ -263,7 +262,7 @@ test('the landing page explains how it works in three steps and answers question
     'Your profile stays hidden until you publish it',
     'Run <code>oms preview</code> to inspect the usage upload',
     'At public API list prices',
-    'an account-wide total, such as Codex’s, is counted once',
+    'Every machine’s logs are added together',
     'uploads once a day',
     'Deleting your account removes everything on the server, after you confirm with your username',
     'a single Cloudflare Worker with a D1 database',

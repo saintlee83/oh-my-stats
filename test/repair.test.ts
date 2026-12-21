@@ -67,20 +67,20 @@ test('the landing preview uses a combined public report or a clearly labeled sam
   assert.match(await (await context.call('/demo')).text(), /Sample report[\s\S]*AI Usage[\s\S]*GitHub[\s\S]*Cards/);
 });
 
-test('the seven-day model denominator is 25.6B, with no invented day or duplicate account total', () => {
+test('the seven-day model split comes from logs only, and the account total is kept apart', () => {
   const B = 1_000_000_000;
   const totals = { codex: { scope: 'account' as const, total: 30 * B, asOf: '2026-11-09', daily: { '2026-11-05': 25.6 * B } } };
   const tokens = compute(
     { id: 'a', totals, days: { '2026-11-05': { 'codex/known': [B, B, 11 * B, 0.5 * B, 2] } } },
     { id: 'b', totals, days: { '2026-11-05': { 'codex/missing': [B, 0.4 * B, 5 * B, 0, 1] } } },
   );
-  assert.equal(tokens.total, 30 * B);
-  assert.equal(tokens.undated, 4.4 * B);
+  assert.equal(tokens.total, 19.9 * B);
+  assert.deepEqual(tokens.tools[0].account, { total: 30 * B, asOf: '2026-11-09' });
   assert.equal(tokens.dated.length, 1);
   const week = usageWindow(tokens, 7);
   assert.equal(week.named, 19.9 * B);
-  assert.deepEqual(week.models.map(row => [row.key, row.tokens]), [['known', 13.5 * B], ['missing', 6.4 * B], ['Model unknown', 5.7 * B]]);
-  assert.equal(week.models[0].share, 13.5 / 25.6);
+  assert.deepEqual(week.models.map(row => [row.key, row.tokens]), [['known', 13.5 * B], ['missing', 6.4 * B]]);
+  assert.equal(week.models[0].share, 13.5 / 19.9);
   assert.equal(week.providers[0].share, 1);
   const values = breakdownFor(tokens, week);
   assert.equal(values.nonCache, 3.4 * B);
@@ -109,7 +109,7 @@ test('custom dates are inclusive and invalid ranges cannot create an unbounded c
   }
 });
 
-test('insights use adjacent equal periods, absolute changes, known response counts, partial coverage and zero baselines', () => {
+test('insights use adjacent equal periods, absolute changes, known response counts and zero baselines', () => {
   const tokens = compute({ id: 'a', days: {
     '2026-10-01': { 'pi/known': [10, 0, 0, 0, 1] },
     '2026-10-27': { 'pi/known': [900, 0, 0, 0, 1] },
@@ -129,9 +129,8 @@ test('insights use adjacent equal periods, absolute changes, known response coun
   const zero = compareUsage(tokens, usageBetween(tokens, 'one', 'One day', '2026-11-09', '2026-11-09'))!;
   assert.equal(zero.growth, null);
   assert.equal(zero.missingHistory, false);
-  const partial = compute({ id: 'a', days: {}, totals: { codex: { scope: 'account', total: 5000, asOf: '2026-11-09', daily: { '2026-11-02': 900, '2026-11-08': 200 } } } });
-  const incomplete = compareUsage(partial, usageWindow(partial, 7))!;
-  assert.equal(incomplete.partialLogs, true);
+  const recent = compute({ id: 'a', days: { '2026-11-08': { 'codex/known': [200, 0, 0, 0, 1] } } });
+  const incomplete = compareUsage(recent, usageWindow(recent, 7))!;
   assert.equal(incomplete.missingHistory, true);
   assert.equal(incomplete.growth, null);
 });
@@ -179,7 +178,7 @@ test('pilot boards rank public output, distinct dates and streaks with ties, cli
   assert.doesNotMatch(await (await context.call('/rankings?sort=streak')).text(), /Only you see these records/);
 });
 
-test('cost comparisons show both coverage denominators and activity boards count duplicate account days once', async () => {
+test('cost comparisons show both coverage denominators and activity boards ignore account days', async () => {
   const context = app();
   for (const id of [MACHINE_A, MACHINE_B]) {
     const token = await signIn(context, id);
@@ -191,13 +190,13 @@ test('cost comparisons show both coverage denominators and activity boards count
   const period = rankingPeriod('7', now);
   const { db } = context.deps;
   const board = await costBoard(db, { known: price }, period);
-  assert.deepEqual(board.coverage, [{ logged: 10000, priced: 5000, reported: 20000 }]);
+  assert.deepEqual(board.coverage, [{ logged: 10000, priced: 5000, reported: 10000 }]);
   assert.equal(board.partial, true);
   const filtered = await costBoard(db, { known: price }, period, { model: 'known' });
   assert.deepEqual(filtered.coverage, [{ logged: 5000, priced: 5000, reported: null }]);
   for (const score of ['streak', 'active-days'] as const) {
     const active = await rankBoard(db, period, { kind: 'public' }, { score });
-    assert.equal(active.users[0].tokens, 3);
+    assert.equal(active.users[0].tokens, 1);
   }
 });
 

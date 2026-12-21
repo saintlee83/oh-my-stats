@@ -57,7 +57,7 @@ export function CombinedOverview({ metrics }: { metrics: Metrics }) {
                 </div>
               ) : null}
             </div>
-            <p>{week ? `${compact(tokens.total)} lifetime` : ''}{tokens.undated ? ` · ${commas(tokens.undated)} undated` : ''}</p>
+            <p>{week ? `${compact(tokens.total)} lifetime` : ''}</p>
             <p>{providerName(tokens.tools[0].tool)} leads lifetime usage.</p>
           </section>
         ) : null}

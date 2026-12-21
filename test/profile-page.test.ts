@@ -54,7 +54,6 @@ function panel(page: string, opening: string): string {
 test('the dashboard and profile chart dated tokens and provider shares for the same selected window', async () => {
   const { dashboard, profile, context, cookie, range } = await pages({
     days: days({ '2026-09-12': { pi: 500 }, '2026-10-20': { codex: 200 }, '2026-11-09': { claude: 50 } }),
-    totals: { claude: { scope: 'machine', total: 1000, asOf: '2026-09-01' } },
   });
   const windows = await Promise.all(['7', '30', '90'].map(async size => {
     const [owner, visitor] = await Promise.all([range(size, true), range(size)]);
@@ -82,10 +81,10 @@ test('the dashboard and profile chart dated tokens and provider shares for the s
   assert.ok(windows[2].includes(row(4, `${mark('pi')}Pi`, '500', '66.7%')), 'a tool with no color of its own takes the first free one');
   // A day's bar is split by provider, and the chart names each color it uses.
   assert.match(windows[1], /title="2026-11-09 · 50 tokens"><i class="plot-bar" style="height:25\.00%"><b style="flex-grow:100\.00;background:var\(--s2\)"><\/b><\/i>/);
-  assert.match(windows[1], /<ul aria-label="Providers"><li><i style="background:var\(--s2\)"><\/i>Claude Code<\/li><li><i style="background:var\(--s3\)"><\/i>Codex<\/li><\/ul>/);
+  assert.match(windows[1], /<ul aria-label="Providers"><li><i style="background:var\(--s3\)"><\/i>Codex<\/li><li><i style="background:var\(--s2\)"><\/i>Claude Code<\/li><\/ul>/);
   assert.match(windows[1], /title="2026-11-08 · 0 tokens"><\/span>/, 'a day without usage has no bar');
   assert.doesNotMatch(windows[1], / aria-pressed=/, 'the switch to models is offered once the scripts that work it run');
-  assert.ok(dashboard.includes('title="1,750"'), 'undated usage still counts in lifetime');
+  assert.ok(dashboard.includes('title="750"'), 'lifetime is every logged day');
   assert.doesNotMatch(profile, /dashboard\.js|me\/report\.svg|usage-window/);
   // Both pages default to a 30-day view.
   const chart = panel(profile, '<section class="trend-card" aria-label="Daily token usage, 2026-10-11 – 2026-11-09">');
@@ -348,16 +347,14 @@ const KNOWN: Omit<MachineUsage, 'id'> = {
     '2026-11-01': { pi: 7 }, '2026-11-02': { codex: 5 }, '2026-11-03': { codex: 40 }, '2026-11-09': { claude: 10 },
     '2026-11-10': { claude: 9999 },
   }),
-  // Claude Code's own total: 5,000 tokens from before its logs begin, which have no date.
-  totals: { claude: { scope: 'machine', total: 5000, asOf: '2026-09-01' } },
 };
 
-test('each period adds up the dated days inside it, and lifetime takes the tools’ own totals', () => {
+test('each period adds up the logged days inside it, and lifetime adds up every one', () => {
   // The shares have a test of their own, below.
   const [lifetime, last30, last7, month, lastMonth] = usagePeriods(tokensFor(KNOWN, '2026-11-09T05:00:00Z')).map(({ providers: _, models: __, named: ___, ...period }) => period);
   assert.deepEqual(lifetime, {
-    key: 'all', label: 'Lifetime', range: null, total: 16_684, activeDays: 10,
-    top: { tool: 'claude', share: 16_029 / 16_684 }, busiest: { date: '2026-11-10', total: 9999 }, firstDay: '2026-09-30',
+    key: 'all', label: 'Lifetime', range: null, total: 11_684, activeDays: 10,
+    top: { tool: 'claude', share: 11_029 / 11_684 }, busiest: { date: '2026-11-10', total: 9999 }, firstDay: '2026-09-30',
   });
   assert.deepEqual(last30, {
     key: '30', label: 'Last 30 days', range: { start: '2026-10-11', end: '2026-11-09', days: 30 }, total: 182, activeDays: 6,
@@ -382,11 +379,10 @@ test('each period splits its tokens by provider and by model, and says how many 
     days: {
       '2026-10-01': { 'claude/opus': [600, 0, 0, 0, 1], 'codex/gpt': [300, 0, 0, 0, 1] },
       // The same model through two tools counts once, as one model.
-      '2026-11-05': { 'claude/opus': [50, 0, 0, 0, 1], 'amp/opus': [30, 0, 0, 0, 1], 'codex/gpt': [20, 0, 0, 0, 1] },
+      // A log line without a model counts toward its tool, and its model is unknown.
+      '2026-11-05': { 'claude/opus': [50, 0, 0, 0, 1], 'amp/opus': [30, 0, 0, 0, 1], 'codex/gpt': [20, 0, 0, 0, 1], 'codex/unknown': [100, 0, 0, 0, 1] },
       '2026-11-09': { 'claude/sonnet': [100, 0, 0, 0, 1] },
     },
-    // Codex counts its own days, and counted more on November 5 than the logs hold.
-    totals: { codex: { scope: 'machine', total: 5000, asOf: '2026-11-06', daily: { '2026-10-01': 300, '2026-11-05': 120 } } },
   };
   const [lifetime, last30, last7] = usagePeriods(tokensFor(mixed, '2026-11-09T05:00:00Z'));
   const rows = (list: { key: string; tokens: number; share: number }[]) => list.map((row) => [row.key, row.tokens, Number(row.share.toFixed(3))]);
@@ -397,10 +393,9 @@ test('each period splits its tokens by provider and by model, and says how many 
   assert.deepEqual(last7.top, { tool: 'claude', share: 0.5 });
   assert.deepEqual(rows(last30.providers), rows(last7.providers), 'October 1 is before the last 30 days');
 
-  // Lifetime takes each tool's own total, and each model's, which reach back before the dated days.
-  assert.equal(lifetime.total, 5780);
-  assert.deepEqual(rows(lifetime.providers), [['codex', 5000, 0.865], ['claude', 750, 0.13], ['amp', 30, 0.005]]);
-  assert.deepEqual(rows(lifetime.models), [['opus', 680, 0.118], ['gpt', 320, 0.055], ['sonnet', 100, 0.017], ['Model unknown', 4680, 0.81]]);
+  assert.equal(lifetime.total, 1200);
+  assert.deepEqual(rows(lifetime.providers), [['claude', 750, 0.625], ['codex', 420, 0.35], ['amp', 30, 0.025]]);
+  assert.deepEqual(rows(lifetime.models), [['opus', 680, 0.567], ['gpt', 320, 0.267], ['sonnet', 100, 0.083], ['Model unknown', 100, 0.083]]);
   assert.equal(lifetime.named, 1100);
 });
 
@@ -408,9 +403,9 @@ test('the periods show their providers and models in colors that hold from one p
   const { range } = await pages({
     days: {
       '2026-10-01': { 'codex/gpt': [900, 0, 0, 0, 1] },
+      '2026-10-02': { 'codex/unknown': [2100, 0, 0, 0, 1] },
       '2026-11-09': { 'claude/opus': [60, 0, 0, 0, 1], 'pi/kimi': [40, 0, 0, 0, 1] },
     },
-    totals: { codex: { scope: 'machine', total: 3000, asOf: '2026-11-01', daily: { '2026-10-01': 900 } } },
   });
   const breakdown = (pane: string, title: string) => {
     const start = pane.indexOf(`<div class="breakdown"><h3>${title}</h3>`);
@@ -479,13 +474,10 @@ test('a period names its largest models even when they have no color, as a model
   assert.deepEqual(models(lifetime).slice(-5), ['7 old-5 995', '8 old-6 994', '0 2 other models 900', '0 brand-new 600', '0 second-new 300']);
 });
 
-test('a period whose logs name more tokens than it counted says why', () => {
+test('a period whose models cover less than its tokens says so', () => {
   const note = (total: number, named: number) => modelNote({ total, named, models: [{ key: 'gpt', tokens: named, share: 1 }] });
   assert.equal(note(1000, 1000), null);
   assert.equal(note(1000, 400), 'Models are named for 400 of these 1k tokens. The rest are missing model details.');
-  // A tool’s own figure put a logged response outside the period, or counted less than its logs hold.
-  assert.equal(note(300, 900), 'Logged responses name models for 900 tokens, more than the 300 counted in this period. A tool’s own daily figures can put a response on a neighbouring day.');
-  assert.match(note(0, 500) ?? '', /^Logged responses name models for 500 tokens, more than the 0 counted/);
   assert.equal(modelNote({ total: 1000, named: 0, models: [] }), null, 'no models, nothing to explain');
 
   // A day says the same aloud, without calling more than its total a part of it.
@@ -529,10 +521,9 @@ test('the period tiles show each number on the public and the private page', asy
     assert.match(lifetime, /<a href="\?range=all#periods" aria-current="page">Lifetime/);
     assert.match(last30, /<input type="date"[^>]*name="from"/);
     assert.deepEqual(tiles(lifetime), [
-      ['Tokens', '16.7k', '16,684 · 5,000 undated'], ['Active days', '10', 'since 2026-09-30'], ['Most used provider', 'Claude Code', '96.1% of tokens'],
+      ['Tokens', '11.7k', '11,684'], ['Active days', '10', 'since 2026-09-30'], ['Most used provider', 'Claude Code', '94.4% of tokens'],
       ['Busiest day', '2026-11-10', '10k tokens'],
     ]);
-    assert.match(lifetime, /Undated usage counts only toward lifetime totals\./);
     assert.deepEqual(tiles(last30), [
       ['Tokens', '182', ''], ['Active days', '6', 'of 30 days'], ['Most used provider', 'Pi', '58.8% of tokens'], ['Busiest day', '2026-10-31', '100 tokens'],
     ]);
@@ -550,36 +541,9 @@ test('the period tiles show each number on the public and the private page', asy
   }
 });
 
-test('usage that is all undated counts for lifetime only', async () => {
-  const undated: Omit<MachineUsage, 'id'> = { days: {}, totals: { claude: { scope: 'machine', total: 5000, asOf: '2026-01-01' } } };
-  const tokens = tokensFor(undated, '2026-11-09T05:00:00Z');
-  const [lifetime, ...others] = usagePeriods(tokens);
-  assert.deepEqual([lifetime.total, lifetime.activeDays, lifetime.top, lifetime.busiest, lifetime.firstDay], [5000, 0, { tool: 'claude', share: 1 }, null, null]);
-  for (const period of others) assert.deepEqual([period.total, period.activeDays, period.top, period.busiest], [0, 0, null, null], period.label);
-  const views = usageCalendar(dayData(tokens));
-  assert.deepEqual(views.map((view) => [view.key, view.total, view.activeDays, view.weeks.length]), [['recent', 0, 0, 53]]);
-  assert.deepEqual(tokenMix(tokens), { known: 0, parts: [
-    { key: 'input', label: 'Input', tokens: 0, share: 0 }, { key: 'output', label: 'Output', tokens: 0, share: 0 },
-    { key: 'cache-read', label: 'Cache reads', tokens: 0, share: 0 }, { key: 'cache-write', label: 'Cache writes', tokens: 0, share: 0 },
-  ] });
-
-  const { profile, range } = await pages(undated);
-  assert.doesNotMatch(profile, /<h2>AI usage calendar|<div class="plot-slots"/, 'no empty charts');
-  const first = periodsOf(profile);
-  const last30 = periodsOf(await range('30'));
-  assert.match(first, /<strong>5k<\/strong><span>5,000 · 5,000 undated<\/span>/);
-  assert.match(first, /Most used provider<\/span><strong>Claude Code<\/strong><span>100\.0% of tokens/);
-  assert.match(first, /Active days<\/span><strong>0<\/strong><span>No dated usage<\/span>.*Busiest day<\/span><strong>—<\/strong><span>No dated usage<\/span>/);
-  assert.match(first, /Undated usage counts only toward lifetime totals. Charts and dated periods exclude it./);
-  assert.match(last30, /Tokens<\/span><strong>0<\/strong>.*Active days<\/span><strong>0<\/strong><span>of 30 days<\/span>.*Most used provider<\/span><strong>—<\/strong><span>No usage/);
-  assert.match(profile, /Token mix · Lifetime<\/h2><p>No tokens with a known breakdown in this range/);
-});
-
-test('the token mix splits the tokens with a known breakdown, and says how many those are', async () => {
+test('the token mix splits the logged tokens, and says how many those are', async () => {
   const mixed: Omit<MachineUsage, 'id'> = {
     days: { '2026-11-09': { 'claude/m': [100, 50, 800, 50, 3] }, '2026-11-08': { 'codex/m': [600, 400, 0, 0, 2] } },
-    // 3,000 more that Codex reports as one number.
-    totals: { codex: { scope: 'machine', total: 3000, asOf: '2026-11-01' } },
   };
   const { known, parts } = tokenMix(tokensFor(mixed, '2026-11-09T05:00:00Z'));
   assert.equal(known, 2000);
@@ -588,7 +552,7 @@ test('the token mix splits the tokens with a known breakdown, and says how many 
   const { range } = await pages(mixed);
   for (const page of [await range('all'), await range('all', true)]) {
     const mix = panel(page, '<section class="panel mix">');
-    assert.match(mix, /Shares of the 2,000 tokens with a breakdown out of 5,000 total\./);
+    assert.match(mix, /Shares of 2,000 tokens\./);
     assert.match(mix, /<div class="mix-bar" role="img" aria-label="Input 35\.0%, Output 22\.5%, Cache reads 40\.0%, Cache writes 2\.5%">/);
     assert.deepEqual([...mix.matchAll(/<span style="flex-grow:([\d.]+);background:var\(--([a-z-]+)\)" title="([^"]+)"><\/span>/g)].map((match) => match.slice(1)),
       [['35.00', 'input', 'Input · 35.0%'], ['22.50', 'output', 'Output · 22.5%'], ['40.00', 'cache-read', 'Cache reads · 40.0%'], ['2.50', 'cache-write', 'Cache writes · 2.5%']]);

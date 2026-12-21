@@ -438,7 +438,7 @@ function churnSection(github: GitHubMetrics): Section {
 
 /** The same figure wherever it's shown: a minimum when some tokens have no known model or price. */
 export const listPrice = (tokens: TokenMetrics) =>
-  costLabel(tokens.cost, tokens.models.some((m) => m.cost !== null), tokens.unpricedModels.length > 0 || tokens.unattributed > 0);
+  costLabel(tokens.cost, tokens.models.some((m) => m.cost !== null), tokens.unpricedModels.length > 0);
 
 /**
  * Providers as chart series, most used first. A chart has four colors, so past four providers
@@ -472,11 +472,6 @@ function rankPill(rank: RankMetrics): string {
 
 function tokensSection(tokens: TokenMetrics, rank: RankMetrics | null = null): Section {
   const machineCount = (count: number) => (count === 1 ? '1 machine' : `${count} machines`);
-  const reach = {
-    machine: (count: number) => `on ${machineCount(count)}`,
-    account: () => 'across the account',
-    logs: (count: number) => `from logs on ${machineCount(count)}`,
-  };
   const tileItems: [string, string][] = [
     ['Total tokens', compact(tokens.total)],
     ...tokens.tools.slice(0, 2).map((row): [string, string] => [clip(providerName(row.tool), 20), compact(row.total)]),
@@ -485,7 +480,7 @@ function tokensSection(tokens: TokenMetrics, rank: RankMetrics | null = null): S
   ];
   let body = text(0, 14, 'AI token trace', 'h1');
   if (rank?.rank) body += rankPill(rank);
-  body += text(0, 32, clip(tokens.tools.map((row) => `${providerName(row.tool)} ${reach[row.scope](row.machines)}`).join(', '), 110), 'note');
+  body += text(0, 32, clip(tokens.tools.map((row) => `${providerName(row.tool)} from logs on ${machineCount(row.machines)}`).join(', '), 110), 'note');
   const tileWidth = INNER / tileItems.length;
   tileItems.forEach(([label, value], index) => {
     body += text(index * tileWidth, 66, value, 'tile-value');

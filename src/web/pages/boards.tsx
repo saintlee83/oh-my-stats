@@ -57,7 +57,7 @@ function ViewNav({ days, everyone }: { days: Days; everyone: boolean }) {
 
 /** The days a period covers. Last month is over, so it does not run through today. */
 function Dates({ period }: { period: RankingPeriod }) {
-  if (period.days === 'all') return <p className="muted">Ranking windows use UTC reporting dates. Only lifetime token totals include undated usage.</p>;
+  if (period.days === 'all') return <p className="muted">Ranking windows use UTC reporting dates.</p>;
   return <p className="muted">{`${period.start} through ${period.end} · Reporting dates ${period.days === 'last-month' ? '' : 'through today '}in UTC.`}</p>;
 }
 
@@ -168,7 +168,7 @@ const SCORES: Record<BoardSort, string> = {
 };
 
 const RULES: Record<BoardSort, string> = {
-  tokens: 'Input, output, cache reads and cache writes. Account-wide figures count once.',
+  tokens: 'Input, output, cache reads and cache writes, from logged responses.',
   cost: 'Only profiles with positive priced usage in their logs qualify.',
   output: 'Output tokens in logged responses only. Missing logs are excluded.',
   'active-days': 'Each date with positive usage counts once, across tools and machines.',
@@ -495,7 +495,6 @@ function MyRankingsView({ period, personal, viewer, positions }: MyRankingsProps
       {unranked ? <p className="muted">{unranked}</p> : null}
       <section className="panel"><h2>My devices</h2><Standings rows={personal.machines} column="Device" tokenColumn={tokenColumn} /></section>
       <section className="panel"><h2>My providers</h2><Standings rows={personal.providers} column="Provider" tokenColumn={tokenColumn} /></section>
-      <p className="muted">Device scores cover usage attributable to individual machines. Provider scores also include account-wide usage.</p>
     </Layout>
   );
 }

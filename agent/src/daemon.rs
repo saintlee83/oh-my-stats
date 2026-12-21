@@ -229,12 +229,11 @@ pub fn print_status() -> Result<()> {
             }
         }
         for tool in me.pointer("/tokens/tools").and_then(Value::as_array).into_iter().flatten() {
-            println!(
-                "  {:<11} {} ({})",
-                tool.get("tool").and_then(Value::as_str).unwrap_or("?"),
-                volume(tool.get("total").and_then(Value::as_f64)),
-                tool.get("scope").and_then(Value::as_str).unwrap_or("?")
-            );
+            let name = tool.get("tool").and_then(Value::as_str).unwrap_or("?");
+            println!("  {:<11} {}", name, volume(tool.get("total").and_then(Value::as_f64)));
+            if let Some(account) = tool.pointer("/account/total").and_then(Value::as_f64) {
+                println!("    {name} reports {} tokens lifetime across your account (not in totals)", volume(Some(account)));
+            }
             if let Some(activity) = tool.get("activity") {
                 let metric = |key: &str| activity.get(key).and_then(Value::as_u64).unwrap_or(0);
                 let average = activity.get("tokensPerResponse30").and_then(Value::as_f64)
@@ -249,11 +248,9 @@ pub fn print_status() -> Result<()> {
     }
     println!("Machines        (tokens by device)");
     let this = me.get("machine").and_then(Value::as_str).unwrap_or("");
-    let mut assigned = 0u64;
     for machine in me.get("machines").and_then(Value::as_array).into_iter().flatten() {
         let id = machine.get("id").and_then(Value::as_str).unwrap_or("");
         let period = |key| machine.get(key).and_then(Value::as_u64).map_or_else(|| "n/a".into(), |n| n.to_string());
-        assigned += machine.get("tokens").and_then(Value::as_u64).unwrap_or(0);
         println!(
             "  {} {:<24}  7d {}  30d {}  lifetime {}  last sync {}",
             if id == this { "*" } else { " " },
@@ -264,14 +261,6 @@ pub fn print_status() -> Result<()> {
         if machine["syncIssue"].is_string() {
             println!("    Usage sync failed. Check this machine and retry `oms sync`.");
         }
-    }
-    if let Some(row) = me.pointer("/tokens/unassigned") {
-        let n = |key: &str| row[key].as_u64().unwrap_or_default();
-        if n("last7") > 0 || n("last30") > 0 || n("total") > 0 {
-            println!("  No matching device: 7d {}  30d {}  lifetime {}", n("last7"), n("last30"), n("total"));
-        }
-    } else if let Some(total) = me.pointer("/tokens/total").and_then(Value::as_u64) && total > assigned {
-        println!("  {} lifetime tokens have no matching device record.", total - assigned);
     }
     Ok(())
 }

@@ -254,14 +254,9 @@ function shortModel(model: string): string {
 }
 
 const plural = (count: number) => (count === 1 ? '1 machine' : `${count} machines`);
-const SOURCE_LABELS = {
-  machine: (machines: number) => `its own statistics, ${plural(machines)}`,
-  account: () => 'your account, every device',
-  logs: (machines: number) => `local logs, ${plural(machines)}`,
-};
 
 function tokensCard(tokens: TokenMetrics): Card {
-  const isMinimum = tokens.unpricedModels.length > 0 || tokens.unattributed > 0;
+  const isMinimum = tokens.unpricedModels.length > 0;
   const cost = costLabel(tokens.cost, tokens.models.some((m) => m.cost !== null), isMinimum);
   const perTool = tokens.tools.map((row) => `${providerName(row.tool)} ${compact(row.total)}`).join(' ');
   // The card title already says "tokens", so the word goes first when space is tight.
@@ -282,11 +277,12 @@ function tokensCard(tokens: TokenMetrics): Card {
     'BY TOOL',
     ...table(
       [
-        ['Tool', 'Total', 'API-equivalent cost', 'Source', 'Through'],
+        ['Tool', 'Total', 'API-equivalent cost', 'Source', 'Account lifetime'],
         ...tokens.tools.map((row) => {
           const models = tokens.models.filter((m) => m.tool === row.tool);
-          const cost = costLabel(row.cost, models.some((m) => m.cost !== null), row.unattributed > 0 || models.some((m) => m.cost === null));
-          return [providerName(row.tool), compact(row.total), cost, SOURCE_LABELS[row.scope](row.machines), row.asOf ?? '-'];
+          const cost = costLabel(row.cost, models.some((m) => m.cost !== null), models.some((m) => m.cost === null));
+          const account = row.account ? `${compact(row.account.total)}${row.account.asOf ? ` to ${row.account.asOf}` : ''}` : '-';
+          return [providerName(row.tool), compact(row.total), cost, `local logs, ${plural(row.machines)}`, account];
         }),
       ],
       ['l', 'r', 'r', 'l', 'l'],
@@ -315,7 +311,6 @@ function tokensCard(tokens: TokenMetrics): Card {
           compact(row.cacheWrite),
           row.cost === null ? 'n/a' : money(row.cost),
         ]),
-        ...(tokens.unattributed > 0 ? [['-', 'Model unknown', compact(tokens.unattributed), '-', '-', '-', '-', 'n/a']] : []),
       ],
       ['l', 'l', 'r', 'r', 'r', 'r', 'r', 'r'],
     ),
@@ -325,24 +320,20 @@ function tokensCard(tokens: TokenMetrics): Card {
       [
         ['Month', ...monthTools.map(providerName), 'Total'],
         ...tokens.monthly.map((row) => [row.month, ...monthTools.map((tool) => compact(row.byTool[tool] ?? 0)), compact(row.total)]),
-        ...(tokens.undated > 0 ? [['Earlier', ...monthTools.map(() => ''), compact(tokens.undated)]] : []),
       ],
       ['l', ...monthTools.map(() => 'r' as const), 'r'],
     ),
     '',
     'SUMMARY',
-    `Cache hit rate   ${percent(tokens.cacheShare)}${tokens.unattributed > 0 ? ' (where the breakdown is known)' : ''}`,
+    `Cache hit rate   ${percent(tokens.cacheShare)}`,
     `Active days      ${commas(tokens.activeDays)}${tokens.firstDay ? ` since ${tokens.firstDay}` : ''}`,
     ...(tokens.peak ? [`Peak day         ${tokens.peak.date} (${compact(tokens.peak.total)})`] : []),
     `Last 30 days     ${compact(tokens.last30.total)}`,
     ...(tokens.last30.perCommit ? [`Non-cache/commit  ${compact(tokens.last30.perCommit)} over 30 days, from synced logs`] : []),
     '',
     'HOW THIS IS COUNTED',
-    "Claude Code: each signed-in machine's lifetime statistics, added together. They survive",
-    'log cleanup, but a machine without oms is not counted.',
-    "Codex: your account's lifetime total, the figure behind /usage, counted once.",
-    "Codex's model split comes from local logs, so tokens outside them have no known model.",
-    'Without those sources, this falls back to counting local logs, once per model response.',
+    'Every total counts local logs, once per model response, on machines running oms.',
+    "Codex's account lifetime, the figure behind /usage, is shown apart and counted nowhere.",
     'Usage totals and machine metadata are uploaded. Prompts, code and paths stay local.',
     'API-equivalent cost uses current public API list prices. It is a',
     'minimum when "≥" appears, because tokens without a known model or price are left out.',

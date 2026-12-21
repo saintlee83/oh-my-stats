@@ -53,11 +53,9 @@ export interface TokenToolRow {
   total: number;
   fresh: number;
   cost: number;
-  /** Tokens the tool reports but no model can be named for, because no local log covers them. */
-  unattributed: number;
-  scope: 'machine' | 'account' | 'logs';
-  asOf: string | null;
-  /** How many machines report this tool. */
+  /** The tool's own account-wide lifetime figure (Codex /usage). Shown apart: it is in no total. */
+  account: { total: number; asOf: string | null } | null;
+  /** How many machines log this tool. */
   machines: number;
   activity: {
     last7: number;
@@ -84,10 +82,7 @@ export interface LoggedMonth {
   }[];
 }
 
-/**
- * One calendar year of dated usage. The total follows each tool's own daily figures where it
- * has them. Models, responses and cost come from logged responses, so they can fall short of it.
- */
+/** One calendar year of logged usage. */
 export interface TokenYear {
   year: number;
   total: number;
@@ -105,8 +100,8 @@ export interface TokenYear {
 
 /**
  * One day of usage. `byTool` adds up to `total`. `byModel` is what logged responses name a
- * model for, a model reached through two tools counted once, so it can fall short of the total
- * on a day a tool counted itself, and has nothing for a day with no logs.
+ * model for, a model reached through two tools counted once, so it falls short of the total
+ * only by responses logged without a model.
  */
 export interface TokenDay {
   date: string;
@@ -144,35 +139,21 @@ export interface TokenMetrics {
   /** A minimum: tokens without a known model or price are left out. */
   cost: number;
   unpricedModels: string[];
-  unattributed: number;
   models: ModelUsage[];
   tools: TokenToolRow[];
   /** Tokens per machine, for its owner, with each month's dated tokens. Never rendered publicly. */
   machines: { id: string; total: number; last7: number; last30: number; daily: Record<string, number>; monthly: { month: string; total: number }[] }[];
-  /** Account totals exceeding attributable device usage, reconciled separately for each provider. */
-  unassigned: { total: number; last7: number; last30: number };
   /** Trailing 60 days, oldest first. */
   daily: TokenDay[];
   /** Every day with usage, oldest first, however long ago: what a year's calendar is drawn from. */
   dated: TokenDay[];
-  /**
-   * Days with no usage of their own whose logs still name models, oldest first: a tool's own
-   * daily figures put those tokens on a neighbouring day. A period counts their models, so a
-   * logged response inside it is never left out, and nothing else reads them.
-   */
-  modelOnly: { date: string; byModel: Record<string, number> }[];
   /** Calendar years with dated usage, newest first. */
   years: TokenYear[];
   monthly: { month: string; total: number; byTool: Record<string, number> }[];
-  /**
-   * Logged responses month by month, oldest first. Only logs name a model, so a month's models
-   * can cover less than its total.
-   */
+  /** Logged responses month by month, oldest first. */
   logged: LoggedMonth[];
-  /** Logged counts by date, independent of a provider's reconciled daily total. */
+  /** Logged counts by date. */
   breakdowns: Record<string, Breakdown>;
-  /** Lifetime tokens from before a tool's daily records begin. */
-  undated: number;
   last30: { total: number; fresh: number; perCommit: number | null };
   firstDay: string | null;
   activeDays: number;
