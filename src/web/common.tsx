@@ -209,7 +209,7 @@ export function InstallCommands({ origin, github = true }: { origin: string; git
         <p>Run <code>oms preview</code> to inspect usage totals and metadata before uploading.</p>
         <h3>Stored by this service</h3>
         <ul>
-          <li>Token and response counts by date, tool and model, plus lifetime figures.</li>
+          <li>Token and response counts by date, tool and model, plus Codex’s account total.</li>
           <li>Machine name, hashed ID, platform, agent version, sync status and timezone.</li>
           <li>GitHub account details. Optional repository sync adds activity totals and public profile fields in a separate upload.</li>
         </ul>

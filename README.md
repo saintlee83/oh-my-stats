@@ -273,17 +273,11 @@ The site's [privacy page](https://ohmystats.dev/privacy) covers the rest: what t
 
 ## How machines combine
 
-Adding every number together would be wrong, because the sources have different reach:
+Every total, chart and ranking is built from local logs, one count per model response, added across machines. "Model unknown" appears only for a log line that names no model.
 
-| Source | Reach | Combined by |
-|---|---|---|
-| Claude Code's lifetime statistics (`stats-cache.json`) | One machine | Adding across machines |
-| Codex's account total (the figure behind `/usage`) | Every device on the account | Counting once |
-| Local logs, one count per model response | One machine | Adding across machines |
+Tools' own figures are not added in. Claude Code's `stats-cache.json` names no model and counts a streamed response several times, so `oms` doesn't read it. Codex's account total (the figure behind `/usage`) covers every device on the account but names no model, so it is shown apart, next to Codex's activity, and counts in no total or ranking. Usage only those figures saw, such as days whose logs were deleted before `oms` read them, is left out. Cost is shown at public API list prices, as a minimum when a model has no known price. The site says the same for its visitors on [How we count](https://ohmystats.dev/how-we-count).
 
-Usage logged after a tool's figure was last updated is added on top. Codex's split by model comes from logs, so usage outside them shows as "Model unknown" and is left out of cost. For that reason, cost is shown as a minimum, at public API list prices. The site says the same for its visitors on [How we count](https://ohmystats.dev/how-we-count).
-
-The **Machines** table on your private dashboard and `oms status` show each device's name, token counts for the last 7 and 30 calendar days, lifetime tokens and last sync. The windows include today in your profile timezone. Machine-scoped daily figures and local records provide the device breakdown. Account-wide tokens without a matching device record appear separately in the lifetime summary. Below the table, **Machines by month** charts each device's dated tokens over the last 12 months. Machine names and this breakdown are visible only to the owner.
+The **Machines** table on your private dashboard and `oms status` show each device's name, token counts for the last 7 and 30 calendar days, lifetime tokens and last sync. The windows include today in your profile timezone. Below the table, **Machines by month** charts each device's dated tokens over the last 12 months. Machine names and this breakdown are visible only to the owner.
 
 A machine's id comes from its hardware, so reinstalling doesn't register it twice. Give it a name with `oms login --name "Work laptop"` or rename it in the dashboard.
 
@@ -420,8 +414,8 @@ To update a server, apply any new migrations before deploying: `npx wrangler d1 
 
 ## Known limits
 
-- **Claude Code has no account-wide figure** for individual plans in its docs, so a machine without `oms` isn't counted. Its statistics file isn't a public format, so a future version could change it. If it does, `oms` keeps the last known total and uses logs.
-- **Codex's account total** assumes all your machines use one Codex account.
+- **Only machines running `oms` count**, from the first logs it found there. Logs a tool deleted before then, and use on other devices or in the cloud, are left out.
+- **Codex's separate account total** assumes all your machines use one Codex account.
 - **AI tools:** `oms` reads Claude Code, Claude Desktop agent sessions, Codex, Gemini CLI and the [histories listed above](#automatically-collected-histories). Other providers can export usage events in JSONL.
 - **Default branches only.** Commits still on other branches aren't walked, which matches how GitHub counts contributions. Your GitHub graph can show more than can be itemized, for example work in repositories that were later deleted.
 - **Churn reads the first 300 files of a commit**, and treats a commit over 20,000 lines as a bulk import. Change this with `maxCommitLines` in `~/.oh-my-stats/config.json`.
@@ -440,7 +434,7 @@ To update a server, apply any new migrations before deploying: `npx wrangler d1 
 | `githubActivity` | Off for new connections | Enable on one machine with `oms sync --github`. Set to false to stop future collection |
 | `uploadIntervalMinutes` | `1440` | How often to upload. Usage is recorded locally all the time. The minimum is 5 |
 | `machineName` | Hostname | The name reported for a new machine. Rename it on your dashboard afterwards |
-| `skipNativeLogs` | `[]` | Provider IDs whose local logs this machine should skip, such as `["pi"]`. Export files and tool-reported lifetime statistics are collected separately. |
+| `skipNativeLogs` | `[]` | Provider IDs whose local logs this machine should skip, such as `["pi"]`. Export files and Codex's account total are collected separately. |
 | `excludeLanguages` | `[]` | For example `["Jupyter Notebook"]` |
 | `namedCoauthors` | `[]` | Logins to name on the co-author card, including private commits. Use this for people who've agreed |
 | `agentCoauthors` | `[]` | Your own AI agent accounts: named, and counted as AI |

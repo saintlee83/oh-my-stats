@@ -67,6 +67,9 @@ function ProviderActivity({ tokens, timezone }: { tokens: TokenMetrics | null; t
         </table>
       </div>
       <p className="muted">Response counts and averages use responses recorded by your synced machines.</p>
+      {tokens.tools.map(({ tool, account }) => account ? (
+        <p key={tool} className="muted">{providerName(tool)} reports {commas(account.total)} tokens lifetime across your account{account.asOf ? `, through ${account.asOf}` : ''}. That figure is in no total or ranking.</p>
+      ) : null)}
     </section>
   );
 }
@@ -158,8 +161,6 @@ export function ShareBreakdown({ title, kind, rows, series, note, empty }: {
 export function modelNote({ total, named, models }: Pick<UsagePeriod, 'total' | 'named' | 'models'>): string | null {
   if (!models.length || !named) return null;
   if (named < total) return `Models are named for ${compact(named)} of these ${compact(total)} tokens. The rest are missing model details.`;
-  // A tool's own daily figures can put a logged response on the day before or after its log does.
-  if (named > total) return `Logged responses name models for ${compact(named)} tokens, more than the ${compact(total)} counted in this period. A tool’s own daily figures can put a response on a neighbouring day.`;
   return null;
 }
 
@@ -168,7 +169,7 @@ function Breakdowns({ period, series }: { period: UsagePeriod; series: { provide
   return (
     <div className="breakdowns">
       <ShareBreakdown title="By provider" kind="providers" rows={period.providers} series={series.providers} empty="No usage in this period." />
-      <ShareBreakdown title={period.named > period.total ? "By model · Share of known-model logs only" : "By model"} kind="models" rows={period.models} series={series.models} note={modelNote(period)} empty={period.total ? 'No synced log names a model for this period.' : 'No usage in this period.'} />
+      <ShareBreakdown title="By model" kind="models" rows={period.models} series={series.models} note={modelNote(period)} empty={period.total ? 'No synced log names a model for this period.' : 'No usage in this period.'} />
     </div>
   );
 }
@@ -186,19 +187,17 @@ function PeriodPane({ period, tokens, timezone, series }: { period: UsagePeriod;
   const { range, top, busiest, firstDay } = period;
   // Lifetime has no number of days to be active out of, so it says when its days began.
   const outOf = range ? `of ${dayCount(range.days)}${period.key === 'month' ? ' so far' : ''}` : firstDay ? `since ${firstDay}` : 'No dated usage';
-  const undated = tokens.undated;
   const last = tokens.dated.at(-1)?.date;
   const note = range ? `${range.start} – ${range.end}` : firstDay ? `Dated activity from ${firstDay} to ${last}` : 'No dated activity';
   return (
     <>
       <p className="muted">{note} · {timezone}. Ranking windows use UTC.</p>
       <div className="figures">
-        {figure('Tokens', short, [short === exact ? '' : exact, !range && undated ? `${commas(undated)} undated` : ''].filter(Boolean).join(' · '))}
+        {figure('Tokens', short, short === exact ? '' : exact)}
         {figure('Active days', commas(period.activeDays), outOf)}
         {figure('Most used provider', top ? providerName(top.tool) : '—', top ? `${percent(top.share)} of tokens` : 'No usage')}
         {figure('Busiest day', busiest?.date ?? '—', busiest ? `${compact(busiest.total)} tokens` : 'No dated usage')}
       </div>
-      {!range && undated ? <p className="muted">Undated usage counts only toward lifetime totals. Charts and dated periods exclude it.</p> : null}
       <Breakdowns period={period} series={series} />
     </>
   );
@@ -220,7 +219,7 @@ function TokenMixPanel({ tokens, period }: { tokens: ReturnType<typeof breakdown
   return (
     <section className="panel mix">
       <h2>Token mix · {period.label}</h2>
-      <p className="muted">{known > period.total ? `Shares of ${commas(known)} logged tokens. Provider dates differ.` : `Shares of the ${commas(known)} tokens with a breakdown out of ${commas(period.total)} total.`}</p>
+      <p className="muted">Shares of {commas(known)} tokens.</p>
       <div className="mix-bar" role="img" aria-label={parts.map((part) => `${part.label} ${percent(part.share)}`).join(', ')}>
         {parts.filter((part) => part.tokens > 0).map(({ key, label, share }) => (
           <span key={key} style={{ flexGrow: (share * 100).toFixed(2), ...swatch(key) }} title={`${label} · ${percent(share)}`}></span>
@@ -248,15 +247,14 @@ function TokenMixPanel({ tokens, period }: { tokens: ReturnType<typeof breakdown
 
 function CostPanel({ period, values }: { period: UsagePeriod; values: ReturnType<typeof breakdownFor> }) {
   const { known, cost, priced, unpriced } = values;
-  const partial = priced < known || known < period.total;
+  const partial = priced < known;
   return (
     <section className="panel cost-panel">
       <h2>API-equivalent cost · {period.label}</h2>
       <strong>{priced ? costLabel(cost, true, partial) : 'No priced usage'}</strong>
-      <p>{commas(priced)} priced tokens {known > period.total ? `of ${commas(known)} in logs` : `of ${commas(period.total)} total`}.</p>
+      <p>{commas(priced)} priced tokens of {commas(known)} total.</p>
       {unpriced.length ? <p>Missing prices for {unpriced.join(', ')}.</p> : null}
       {known > period.named ? <p>{commas(known - period.named)} tokens have counts but no model name.</p> : null}
-      {period.total > known ? <p>{commas(period.total - known)} tokens have no known model or breakdown.</p> : null}
       <p className="muted">Uses current LiteLLM public API list prices in USD, including for past usage. Missing cache prices use the input rate. Subscription bills may differ. A ≥ marks a lower bound.</p>
       <a href="/how-we-count#cost">How we count cost</a>
     </section>

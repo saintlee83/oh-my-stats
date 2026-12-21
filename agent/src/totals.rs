@@ -1,11 +1,10 @@
-//! Lifetime figures reported by the tools themselves. Logs get deleted and only cover one
-//! machine, so counting them alone under-reports badly. These readers return None on any
-//! problem: a missing figure must never stop a sync, and the last known value is kept.
+//! Codex's account-wide lifetime figure, which the website shows apart from every total. It
+//! names no model, so it never joins the totals built from logs. The reader returns None on
+//! any problem: a missing figure must never stop a sync, and the last known value is kept.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -14,18 +13,15 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::home_dir;
 use crate::store::Store;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolTotals {
-    /// "machine" covers this computer. "account" covers every device on the account.
+    /// "account": it covers every device on the account.
     pub scope: String,
     pub total: i64,
     #[serde(rename = "asOf")]
     pub as_of: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub models: Option<BTreeMap<String, [i64; 4]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub daily: Option<BTreeMap<String, i64>>,
 }
@@ -39,61 +35,6 @@ fn is_date(text: &str) -> bool {
 
 fn number(value: Option<&Value>) -> i64 {
     value.and_then(Value::as_f64).filter(|n| n.is_finite() && *n > 0.0).map_or(0, |n| n as i64)
-}
-
-pub fn default_claude_dirs() -> Result<Vec<PathBuf>> {
-    let home = home_dir()?;
-    Ok(match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        Some(dir) => vec![PathBuf::from(dir)],
-        None => vec![home.join(".claude"), home.join(".config/claude")],
-    })
-}
-
-/// Claude Code keeps running statistics in stats-cache.json, which its usage view reads.
-/// They outlive transcript cleanup, but the format isn't a public contract, so anything
-/// unexpected counts as unavailable.
-pub fn read_claude_stats(dirs: &[PathBuf]) -> Option<ToolTotals> {
-    for dir in dirs {
-        let Ok(text) = fs::read_to_string(dir.join("stats-cache.json")) else { continue };
-        let stats: Value = serde_json::from_str(&text).ok()?;
-        let usage = stats.get("modelUsage")?.as_object()?;
-
-        let mut models = BTreeMap::new();
-        let mut total = 0;
-        for (model, row) in usage {
-            let values = [
-                number(row.get("inputTokens")),
-                number(row.get("outputTokens")),
-                number(row.get("cacheReadInputTokens")),
-                number(row.get("cacheCreationInputTokens")),
-            ];
-            let sum: i64 = values.iter().sum();
-            if sum > 0 {
-                models.insert(model.clone(), values);
-                total += sum;
-            }
-        }
-        if total == 0 {
-            return None;
-        }
-
-        let mut daily = BTreeMap::new();
-        for entry in stats.get("dailyModelTokens").and_then(Value::as_array).into_iter().flatten() {
-            let Some(date) = entry.get("date").and_then(Value::as_str).filter(|date| is_date(date)) else { continue };
-            let sum: i64 = entry.get("tokensByModel").and_then(Value::as_object).into_iter().flatten().map(|(_, value)| number(Some(value))).sum();
-            if sum > 0 {
-                daily.insert(date.to_string(), sum);
-            }
-        }
-        let as_of = stats
-            .get("lastComputedDate")
-            .and_then(Value::as_str)
-            .filter(|date| is_date(date))
-            .map(str::to_string)
-            .or_else(|| daily.keys().next_back().cloned());
-        return Some(ToolTotals { scope: "machine".into(), total, as_of, models: Some(models), daily: Some(daily) });
-    }
-    None
 }
 
 fn parse_account_usage(result: &Value) -> Option<ToolTotals> {
@@ -110,7 +51,7 @@ fn parse_account_usage(result: &Value) -> Option<ToolTotals> {
         }
     }
     let as_of = daily.keys().next_back().cloned();
-    Some(ToolTotals { scope: "account".into(), total, as_of, models: None, daily: Some(daily) })
+    Some(ToolTotals { scope: "account".into(), total, as_of, daily: Some(daily) })
 }
 
 fn codex_command(program: &str, args: &[String]) -> Command {
@@ -221,11 +162,10 @@ const CODEX_INTERVAL_SECS: i64 = 3600;
 /// Refreshes this machine's figures and returns the best known. Codex is asked at most
 /// hourly, because that starts a process and calls its servers.
 pub fn collect(store: &Store, now_secs: i64, force: bool) -> Result<Totals> {
-    let known: Totals = store.get(TOTALS_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let mut known: Totals = store.get(TOTALS_KEY)?.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    // Earlier versions kept Claude Code's stats-cache.json figure here. It double counts streamed rows.
+    known.remove("claude");
     let mut fresh = Totals::new();
-    if let Some(claude) = read_claude_stats(&default_claude_dirs()?) {
-        fresh.insert("claude".into(), claude);
-    }
     let checked: i64 = store.get(CODEX_CHECKED_KEY)?.and_then(|value| value.parse().ok()).unwrap_or(0);
     if force || now_secs - checked >= CODEX_INTERVAL_SECS {
         store.set(CODEX_CHECKED_KEY, &now_secs.to_string())?;
@@ -242,39 +182,14 @@ pub fn collect(store: &Store, now_secs: i64, force: bool) -> Result<Totals> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
 
     fn temp_dir(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("oms-totals-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
-    }
-
-    #[test]
-    fn claude_statistics_give_lifetime_totals_per_model_and_day() {
-        let dir = temp_dir("stats");
-        fs::write(
-            dir.join("stats-cache.json"),
-            r#"{"lastComputedDate":"2026-11-08","dailyModelTokens":[{"date":"2026-10-01","tokensByModel":{"a":100,"b":50}},{"date":"bad","tokensByModel":{"a":9}}],
-                "modelUsage":{"a":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4},"empty":{"inputTokens":0}}}"#,
-        )
-        .unwrap();
-        let totals = read_claude_stats(&[dir]).unwrap();
-        assert_eq!(totals.scope, "machine");
-        assert_eq!(totals.total, 10);
-        assert_eq!(totals.as_of.as_deref(), Some("2026-11-08"));
-        assert_eq!(totals.models.unwrap()["a"], [1, 2, 3, 4]);
-        assert_eq!(totals.daily.unwrap(), BTreeMap::from([("2026-10-01".to_string(), 150)]));
-    }
-
-    #[test]
-    fn an_unusable_statistics_file_counts_as_unavailable() {
-        assert_eq!(read_claude_stats(&[temp_dir("missing")]), None);
-        for (label, content) in [("corrupt", "{nope"), ("format", r#"{"version":99}"#), ("empty", r#"{"modelUsage":{"a":{"inputTokens":"lots"}}}"#)] {
-            let dir = temp_dir(label);
-            fs::write(dir.join("stats-cache.json"), content).unwrap();
-            assert_eq!(read_claude_stats(&[dir]), None, "{label}");
-        }
     }
 
     fn fake_codex(label: &str, body: &str) -> Vec<String> {
@@ -320,19 +235,28 @@ echo '{"id":2,"result":{"summary":{"lifetimeTokens":26308612616},"dailyUsageBuck
     #[test]
     fn totals_only_grow_and_known_days_survive() {
         let figure = |total: i64, date: &str, value: i64| ToolTotals {
-            scope: "machine".into(),
+            scope: "account".into(),
             total,
             as_of: Some(date.into()),
-            models: None,
             daily: Some(BTreeMap::from([(date.to_string(), value)])),
         };
-        let known = Totals::from([("claude".to_string(), figure(100, "2026-09-01", 40))]);
-        let fresh = Totals::from([("claude".to_string(), figure(150, "2026-11-01", 50))]);
+        let known = Totals::from([("codex".to_string(), figure(100, "2026-09-01", 40))]);
+        let fresh = Totals::from([("codex".to_string(), figure(150, "2026-11-01", 50))]);
         let merged = merge(&known, &fresh);
-        assert_eq!(merged["claude"].total, 150);
-        assert_eq!(merged["claude"].as_of.as_deref(), Some("2026-11-01"));
-        assert_eq!(merged["claude"].daily.as_ref().unwrap().len(), 2);
-        assert_eq!(merge(&fresh, &known)["claude"].total, 150, "never shrinks");
-        assert_eq!(merge(&known, &Totals::new())["claude"].total, 100, "a missing source changes nothing");
+        assert_eq!(merged["codex"].total, 150);
+        assert_eq!(merged["codex"].as_of.as_deref(), Some("2026-11-01"));
+        assert_eq!(merged["codex"].daily.as_ref().unwrap().len(), 2);
+        assert_eq!(merge(&fresh, &known)["codex"].total, 150, "never shrinks");
+        assert_eq!(merge(&known, &Totals::new())["codex"].total, 100, "a missing source changes nothing");
+    }
+
+    #[test]
+    fn a_stored_claude_figure_is_no_longer_uploaded() {
+        let store = Store::open(&temp_dir("stored").join("agent.db")).unwrap();
+        let old = r#"{"claude":{"scope":"machine","total":5,"asOf":null,"models":{"a":[1,1,1,2]}},"codex":{"scope":"account","total":9,"asOf":null}}"#;
+        store.set(TOTALS_KEY, old).unwrap();
+        store.set(CODEX_CHECKED_KEY, "100").unwrap();
+        let totals = collect(&store, 100, false).unwrap();
+        assert_eq!(totals.keys().collect::<Vec<_>>(), ["codex"]);
     }
 }

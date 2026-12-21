@@ -45,11 +45,10 @@ export function compareUsage(tokens: TokenMetrics, current: UsagePeriod) {
   const now = breakdownFor(tokens, current);
   const before = breakdownFor(tokens, prior);
   const missingHistory = !tokens.firstDay || tokens.firstDay > start;
-  const partialLogs = current.total !== now.known || prior.total !== before.known;
   const change = current.total - prior.total;
   return {
-    prior, current, before, now, change, missingHistory, partialLogs,
-    growth: prior.total && !missingHistory && !partialLogs ? change / prior.total : null,
+    prior, current, before, now, change, missingHistory,
+    growth: prior.total && !missingHistory ? change / prior.total : null,
     providers: changes(current.providers, prior.providers), models: changes(current.models, prior.models),
   };
 }

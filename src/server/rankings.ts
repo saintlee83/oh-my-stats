@@ -109,88 +109,17 @@ function rankingUsage(period: RankingPeriod | DatedHistory, members: Membership)
   const membership = members.kind === 'public' ? 'is_public = 1'
     : members.kind === 'user' ? `id = ${bind.add(members.id)}`
     : `id IN (SELECT user_id FROM group_members WHERE group_id = ${bind.add(members.id)})${members.publicOnly ? ' AND is_public = 1' : ''}`;
-  const detail = lifetime ? 'models' : 'daily';
+  // Logs only: a tool's own figures name no model, and Claude Code's count streamed rows twice.
   const sql = `WITH members AS (
     SELECT id, login, name FROM users WHERE ${membership}
-  ), figures AS (
-    SELECT t.user_id, t.machine_id, t.tool, json_extract(payload, '$.scope') AS scope,
-      json_extract(payload, '$.total') AS lifetime, json_extract(payload, '$.asOf') AS through_day,
-      json_extract(payload, '$.${detail}') AS ${detail}
-    FROM members JOIN tool_totals t ON t.user_id = members.id
-  ), account_reports AS (
-    SELECT user_id, tool, lifetime, through_day,
-      ROW_NUMBER() OVER (PARTITION BY user_id, tool ORDER BY lifetime DESC, through_day DESC, machine_id) AS position
-      ${lifetime ? '' : ", MAX(daily IS NOT NULL AND daily <> '{}') OVER (PARTITION BY user_id, tool) AS has_days"}
-    FROM figures WHERE scope = 'account'
-  ), accounts AS (
-    SELECT user_id, tool, lifetime, ${lifetime ? 'through_day' : 'CASE WHEN has_days THEN through_day END AS through_day'}
-    FROM account_reports WHERE position = 1
-  ), ${lifetime ? lifetimeUsage : datedUsage}`;
+  ), usage AS (
+    SELECT l.user_id, l.tool, l.machine_id AS device, l.day, TOTAL(l.input + l.output + l.cache_read + l.cache_write) AS tokens
+    FROM members JOIN usage_daily l ON l.user_id = members.id
+    ${lifetime ? '' : 'WHERE l.day BETWEEN ?1 AND ?2'}
+    GROUP BY l.user_id, l.tool, l.machine_id, l.day
+  )`;
   return { sql, bind };
 }
-
-// Use the same lifetime floors as computeTokens at each level: model, machine, then account.
-// An account report can include usage that has no matching device or date.
-const lifetimeUsage = `model_sources AS (
-    SELECT l.user_id, l.machine_id, l.tool, l.model, TOTAL(l.input + l.output + l.cache_read + l.cache_write) AS logged,
-      TOTAL(l.input + l.output + l.cache_read + l.cache_write) FILTER (WHERE l.day > COALESCE(a.through_day, f.through_day)) AS newer,
-      0 AS reported, 0 AS machine_total
-    FROM members JOIN usage_daily l ON l.user_id = members.id
-    LEFT JOIN accounts a ON a.user_id = l.user_id AND a.tool = l.tool
-    LEFT JOIN figures f ON f.user_id = l.user_id AND f.machine_id = l.machine_id AND f.tool = l.tool
-    GROUP BY l.user_id, l.machine_id, l.tool, l.model
-    UNION ALL
-    SELECT f.user_id, f.machine_id, f.tool, m.key, 0, 0,
-      json_extract(m.value, '$[0]') + json_extract(m.value, '$[1]') + json_extract(m.value, '$[2]') + json_extract(m.value, '$[3]'),
-      f.lifetime
-    FROM figures f LEFT JOIN json_each(f.models) m ON f.scope = 'machine'
-  ), model_totals AS (
-    SELECT user_id, machine_id, tool, model, MAX(TOTAL(logged), TOTAL(reported) + TOTAL(newer)) AS known,
-      TOTAL(newer) AS newer, MAX(machine_total) AS machine_total
-    FROM model_sources GROUP BY user_id, machine_id, tool, model
-  ), device_totals AS (
-    SELECT m.user_id, m.machine_id, m.tool, TOTAL(m.newer) AS newer,
-      CASE WHEN a.user_id IS NULL THEN MAX(TOTAL(m.known), MAX(m.machine_total) + TOTAL(m.newer))
-           ELSE TOTAL(m.known) END AS tokens
-    FROM model_totals m LEFT JOIN accounts a ON a.user_id = m.user_id AND a.tool = m.tool
-    GROUP BY m.user_id, m.machine_id, m.tool
-  ), usage AS (
-    SELECT user_id, tool, machine_id AS device, tokens, tokens AS device_tokens FROM device_totals
-    UNION ALL
-    SELECT a.user_id, a.tool, NULL, MAX(0, a.lifetime + TOTAL(d.newer) - TOTAL(d.tokens)), 0
-    FROM accounts a JOIN device_totals d ON d.user_id = a.user_id AND d.tool = a.tool
-    GROUP BY a.user_id, a.tool
-  )`;
-
-const datedUsage = `official_days AS (
-    SELECT f.user_id, f.tool, CASE WHEN f.scope = 'machine' THEN f.machine_id END AS device,
-      d.key AS day, MAX(d.value) AS tokens
-    FROM figures f JOIN json_each(f.daily) d
-    LEFT JOIN accounts a ON a.user_id = f.user_id AND a.tool = f.tool
-    WHERE d.key BETWEEN ?1 AND ?2 AND (a.user_id IS NULL OR f.scope = 'account')
-    GROUP BY f.user_id, f.tool, device, d.key
-  ), logged_days AS (
-    SELECT l.user_id, l.tool, l.machine_id AS device, l.day,
-      TOTAL(l.input + l.output + l.cache_read + l.cache_write) AS tokens
-    FROM members JOIN usage_daily l ON l.user_id = members.id
-    WHERE l.day BETWEEN ?1 AND ?2
-    GROUP BY l.user_id, l.tool, l.machine_id, l.day
-  ), covered_logs AS (
-    SELECT l.*, a.user_id IS NOT NULL AS account_wide,
-      CASE WHEN a.user_id IS NOT NULL THEN a.through_day
-           WHEN f.daily IS NOT NULL AND f.daily <> '{}' THEN f.through_day END AS through_day
-    FROM logged_days l
-    LEFT JOIN accounts a ON a.user_id = l.user_id AND a.tool = l.tool
-    LEFT JOIN figures f ON f.user_id = l.user_id AND f.tool = l.tool AND f.machine_id = l.device
-  ), usage AS (
-    SELECT user_id, tool, device, day, tokens, CASE WHEN device IS NOT NULL THEN tokens ELSE 0 END AS device_tokens
-    FROM official_days
-    UNION ALL
-    SELECT user_id, tool, device, day,
-      CASE WHEN day <= through_day THEN 0 ELSE tokens END,
-      CASE WHEN day <= through_day AND NOT account_wide THEN 0 ELSE tokens END
-    FROM covered_logs
-  )`;
 
 export interface PublicPosition {
   days: RankingPeriod['days'];
@@ -229,7 +158,7 @@ export interface Board {
 export type ScoreKind = 'tokens' | 'output' | 'active-days' | 'streak';
 
 /** Output and exact model filters use only logs. Active days and streaks otherwise
- * use the same reconciled days as the normal board, across all selected providers. */
+ * use the same logged days as the normal board, across all selected providers. */
 function scoreQuery(period: RankingPeriod, members: Membership, score: ScoreKind, provider: string | null, model: string | null, today: string) {
   const countDays = score === 'active-days' || score === 'streak';
   const dated: RankingPeriod | DatedHistory = period.days === 'all' && (countDays || model || score === 'output')
@@ -343,7 +272,7 @@ export async function rankBoard(
   };
 }
 
-/** One public profile's 30 daily scores, using the same reconciliation as the token board. */
+/** One public profile's 30 daily scores, counted as the token board counts them. */
 export async function recentRankingDays(db: Db, userId: string, now: Date) {
   const dates = lastDays(now.toISOString().slice(0, 10), 30);
   const { sql, bind } = rankingUsage({ days: 30, start: dates[0], end: dates[29] }, { kind: 'user', id: userId });
@@ -362,9 +291,9 @@ export async function publicRankings(db: Db, period: RankingPeriod, viewerId: st
 export async function personalRankings(db: Db, userId: string, period: RankingPeriod): Promise<PersonalRankings> {
   const { sql, bind } = rankingUsage(period, { kind: 'user', id: userId });
   const { results } = await db.prepare(`${sql}
-    SELECT 'machine' AS kind, m.id AS id, m.name AS label, TOTAL(u.device_tokens) AS tokens
+    SELECT 'machine' AS kind, m.id AS id, m.name AS label, TOTAL(u.tokens) AS tokens
     FROM usage u JOIN machines m ON m.user_id = u.user_id AND m.id = u.device
-    GROUP BY m.id HAVING TOTAL(u.device_tokens) > 0
+    GROUP BY m.id HAVING TOTAL(u.tokens) > 0
     UNION ALL
     SELECT 'provider' AS kind, tool AS id, tool AS label, TOTAL(tokens) AS tokens
     FROM usage GROUP BY tool HAVING TOTAL(tokens) > 0

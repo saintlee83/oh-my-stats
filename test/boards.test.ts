@@ -550,13 +550,14 @@ test('the agent API answers exactly as it did before the boards grew', async () 
     await put(token, MACHINE_A, { '2026-11-09': { 'copilot-cli/m': [tokens, 0, 0, 0, 1] } });
     if (login !== 'hidden') await context.call('/v1/me', api(token, 'PATCH', { public: true }));
   }
-  // Recorded from the server as it was before this file existed, for these same uploads.
-  const week = '{"period":{"days":7,"start":"2026-11-03","end":"2026-11-09"},"users":[{"rank":1,"label":"alpha","tokens":123},{"rank":1,"label":"octo","tokens":123},{"rank":3,"label":"beta","tokens":21}],"position":{"days":7,"rank":1,"participants":3},"machines":[{"rank":1,"label":"office-laptop","tokens":44},{"rank":2,"label":"studio-mac","tokens":11}],"providers":[{"rank":1,"label":"Codex","tokens":95},{"rank":2,"label":"Claude Code","tokens":22},{"rank":3,"label":"Pi","tokens":6}]}';
+  // Logs only: the tool_totals uploaded above change no score.
+  const week = '{"period":{"days":7,"start":"2026-11-03","end":"2026-11-09"},"users":[{"rank":1,"label":"alpha","tokens":123},{"rank":2,"label":"octo","tokens":36},{"rank":3,"label":"beta","tokens":21}],"position":{"days":7,"rank":2,"participants":3},"machines":[{"rank":1,"label":"office-laptop","tokens":25},{"rank":2,"label":"studio-mac","tokens":11}],"providers":[{"rank":1,"label":"Codex","tokens":27},{"rank":2,"label":"Pi","tokens":6},{"rank":3,"label":"Claude Code","tokens":3}]}';
+  const month = (days: string, start: string | null, end: string | null) => `{"period":{"days":${days},"start":${start},"end":${end}},"users":[{"rank":1,"label":"octo","tokens":396},{"rank":2,"label":"alpha","tokens":123},{"rank":3,"label":"beta","tokens":21}],"position":{"days":${days},"rank":1,"participants":3},"machines":[{"rank":1,"label":"office-laptop","tokens":385},{"rank":2,"label":"studio-mac","tokens":11}],"providers":[{"rank":1,"label":"Claude Code","tokens":323},{"rank":2,"label":"Pi","tokens":46},{"rank":3,"label":"Codex","tokens":27}]}`;
   const recorded: Record<string, string> = {
     '': week,
     '?days=7': week,
-    '?days=30': '{"period":{"days":30,"start":"2026-10-11","end":"2026-11-09"},"users":[{"rank":1,"label":"octo","tokens":163},{"rank":2,"label":"alpha","tokens":123},{"rank":3,"label":"beta","tokens":21}],"position":{"days":30,"rank":1,"participants":3},"machines":[{"rank":1,"label":"office-laptop","tokens":84},{"rank":2,"label":"studio-mac","tokens":11}],"providers":[{"rank":1,"label":"Codex","tokens":95},{"rank":2,"label":"Pi","tokens":46},{"rank":3,"label":"Claude Code","tokens":22}]}',
-    '?days=all': '{"period":{"days":"all","start":null,"end":null},"users":[{"rank":1,"label":"octo","tokens":1378},{"rank":2,"label":"alpha","tokens":123},{"rank":3,"label":"beta","tokens":21}],"position":{"days":"all","rank":1,"participants":3},"machines":[{"rank":1,"label":"office-laptop","tokens":385},{"rank":2,"label":"studio-mac","tokens":11}],"providers":[{"rank":1,"label":"Codex","tokens":1009},{"rank":2,"label":"Claude Code","tokens":323},{"rank":3,"label":"Pi","tokens":46}]}',
+    '?days=30': month('30', '"2026-10-11"', '"2026-11-09"'),
+    '?days=all': month('"all"', 'null', 'null'),
   };
   for (const [query, body] of Object.entries(recorded)) {
     const response = await context.call('/v1/rankings' + query, api(a, 'GET'));
@@ -565,6 +566,6 @@ test('the agent API answers exactly as it did before the boards grew', async () 
   // The same profiles on the website, where the names and the new periods are.
   const board = await (await context.call('/rankings?days=all')).text();
   assert.match(board, /<b>Octo Cat<\/b><small>@octo<\/small>[\s\S]*<b>Alpha &lt;b&gt;<\/b><small>@alpha<\/small>[\s\S]*@beta<\/a>/);
-  assert.match(board, /Places 1–3<\/h2><p class="muted"><span title="1,522 tokens">1\.5k tokens<\/span> from 3 ranked public profiles<\/p>/);
+  assert.match(board, /Places 1–3<\/h2><p class="muted"><span title="540 tokens">540 tokens<\/span> from 3 ranked public profiles<\/p>/);
   assert.doesNotMatch(board, /secret-user|office-laptop|studio-mac|-device/);
 });

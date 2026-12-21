@@ -358,8 +358,7 @@ async function reportPreview(deps: Deps): Promise<LandingBoard['preview']> {
   const now = deps.now();
   const user = await deps.db.prepare(`SELECT u.id, u.login, u.timezone FROM users u
     JOIN github_stats g ON g.user_id = u.id
-    WHERE u.is_public = 1 AND (EXISTS (SELECT 1 FROM usage_daily WHERE user_id = u.id)
-      OR EXISTS (SELECT 1 FROM tool_totals WHERE user_id = u.id))
+    WHERE u.is_public = 1 AND EXISTS (SELECT 1 FROM usage_daily WHERE user_id = u.id)
     ORDER BY g.collected_at DESC, u.id LIMIT 1`).first<Pick<UserRow, 'id' | 'login' | 'timezone'>>();
   const [usage, snapshot] = user ? await Promise.all([loadUsage(deps.db, user.id), loadGitHubStats(deps.db, user.id)]) : [[], null];
   const tokens = user && computeTokens(usage, {}, user.timezone, now, null);
@@ -788,8 +787,8 @@ async function handleApi(request: Request, path: string, deps: Deps): Promise<Re
       groups: memberships.map(({ name }) => name),
       machine: session.machine_id,
       tokens: metrics.tokens ? {
-        total: metrics.tokens.total, weekly: weeklyUsage(metrics.tokens), unassigned: metrics.tokens.unassigned,
-        tools: metrics.tokens.tools.map(({ tool, total, scope, machines: count, activity }) => ({ tool, total, scope, machines: count, activity })),
+        total: metrics.tokens.total, weekly: weeklyUsage(metrics.tokens),
+        tools: metrics.tokens.tools.map(({ tool, total, account, machines: count, activity }) => ({ tool, total, account, machines: count, activity })),
       } : null,
       github: metrics.github ? { commits: metrics.github.counts.commits, pulls: metrics.github.counts.pulls } : null,
       machines: machines.map((machine) => {

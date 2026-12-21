@@ -32,27 +32,21 @@ const HOW_WE_COUNT: ReadingPage = {
 <p><code>oms</code> keeps its own record, so your history survives when a tool deletes its logs. It uploads usage totals, machine details and timezone. Optional GitHub sync adds activity aggregates and public profile fields. This server adds up what your machines send, and never sees a prompt, a response or a line of code.</p>
 <p><code>oms</code> finds ${PROVIDERS.size} tools on its own: ${TOOLS}. Any other tool can be added with a <a href="${REPO_URL}#add-a-provider-with-jsonl">JSONL export</a>.</p>`],
     ['tokens', 'Tokens', `<p>A token total is the sum of four kinds: input, output, cache reads and cache writes. Lifetime totals and rankings include all four.</p>
-<p>Tools report these in different ways, and <code>oms</code> sorts them into the same four. For Gemini CLI, for example, cached input is counted once, tool-prompt tokens count as input and thinking tokens count as output. Where a tool gives one figure of its own, such as Codex’s account total, that figure is used as the tool reports it.</p>
+<p>Tools report these in different ways, and <code>oms</code> sorts them into the same four. For Gemini CLI, for example, cached input is counted once, tool-prompt tokens count as input and thinking tokens count as output.</p>
 <p>Non-cache tokens are input plus output. Cache-read share divides cache reads by all four known counts, including output. The cache hit rate is cache reads as a share of input, cache reads and cache writes together. Response counts, and tokens per response, come only from local logs, with one count per model response.</p>`],
-    ['machines', 'How machines combine', `<p>Adding every number together would be wrong, because the sources have different reach.</p>
-<div class="table"><table><thead><tr><th>Source</th><th>Reach</th><th>Combined by</th></tr></thead><tbody>
-<tr><td>Claude Code’s lifetime statistics</td><td>One machine</td><td>Adding across machines</td></tr>
-<tr><td>Codex’s account total, the figure behind <code>/usage</code></td><td>Every device on the account</td><td>Counting once</td></tr>
-<tr><td>Local logs, one count per model response</td><td>One machine</td><td>Adding across machines</td></tr>
-</tbody></table></div>
-<p>Usage logged after a tool’s figure was last updated is added on top. Where a machine’s logs add up to more than the tool’s own figure, the larger number is used.</p>
+    ['machines', 'How machines combine', `<p>Every total, chart and ranking is built from local logs, one count per model response, added across your machines. So a model is unknown only when a log line names none.</p>
+<p>Tools keep figures of their own too, and none of them is added in. Claude Code’s statistics name no model and count a streamed response several times. Codex’s account total, the figure behind <code>/usage</code>, covers every device on the account and names no model. It is shown apart, next to Codex’s activity, and counts in no total or ranking.</p>
+<p>So usage only those figures saw is left out: days whose logs a tool has already deleted before <code>oms</code> read them, and use on devices or in the cloud without <code>oms</code>.</p>
 <p>A machine’s id comes from its hardware, so reinstalling <code>oms</code> doesn’t register it twice. An account can have 50 machines.</p>
-<p>The split by machine is shown only to its owner. Account-wide tokens with no matching machine record are listed apart, as “No matching device”.</p>`],
-    ['dated', 'Dated and undated usage', `<p>Charts, calendars, weekly figures and rankings over a number of days use dated usage: tokens that belong to a day.</p>
-<p>Logged usage is dated in the timezone of the machine that recorded it. Where a tool keeps daily figures of its own, those are used up to the last day they cover and logs fill in after that, because mixing the two would count the same usage twice.</p>
-<p>A tool’s lifetime figure can be larger than all its dated days together. The rest is undated. It counts in lifetime totals and the all-time ranking, and appears as “Earlier” in the token card’s table by month, but it is in no chart and no dated period. So a profile can rank on lifetime tokens and show nothing for the last 7 days.</p>`],
+<p>The split by machine is shown only to its owner.</p>`],
+    ['dated', 'Dates', `<p>Every logged response belongs to a day, dated in the timezone of the machine that recorded it. Lifetime totals are the sum of those days.</p>`],
     ['shares', 'Period shares', `<p>On the dashboard and profile, the headline, activity bars, providers, models, token mix and API-equivalent cost follow one range. Dates are inclusive and end in the profile timezone. The calendar and monthly trends have independent date labels.</p>
-<p>Provider and model shares use all tokens in the range. “Model unknown” covers the remainder. When logged responses exceed the reported total because dates differ, the model chart explicitly uses known-model usage. The token mix also states its coverage. All calculations use the original counts before rounding.</p>
+<p>Provider and model shares use all tokens in the range. “Model unknown” covers responses logged without a model name. The token mix also states its coverage. All calculations use the original counts before rounding.</p>
 <p>Insights compare adjacent periods of equal length, including the selected end date. A missing baseline or incomplete coverage prevents a growth percentage. Changes are ordered by absolute token difference. Only the owner sees devices.</p>`],
     ['cost', 'API-equivalent cost', `<p>API-equivalent cost estimates usage at public API list prices. Subscription bills can differ.</p>
 <p>Prices come from <a href="https://github.com/BerriAI/litellm" rel="noopener">LiteLLM’s</a> community-maintained list, which this server fetches about once a day. The lookup covers the Claude, OpenAI and Gemini model families. Any other model still counts as usage and shows no price.</p>
 <p>Each kind of token has its own price. Where the list has no cache price for a model, cache reads and writes are priced as input.</p>
-<p>Cost is a minimum, marked ≥, whenever some tokens have no known model or price, because those are left out. Codex’s split by model comes from logs, so usage outside them shows as “Model unknown” and adds nothing to cost.</p>
+<p>Cost is a minimum, marked ≥, whenever some tokens have no known model or price, because those are left out.</p>
 <p>The current list is applied to all usage, old and new. A price change moves the cost of past usage too.</p>`],
     ['contributions', 'Contributions', `<p>GitHub’s contribution API hides the breakdown of private work, even from your own token. So <code>oms</code> counts commits by walking each repository, on your machine, with a token that stays there.</p>
 <p>Private work is included in aggregate counts such as commits per month and lines per language. Private repository and organization names, commit messages and file paths stay on the machine.</p>
@@ -60,10 +54,10 @@ const HOW_WE_COUNT: ReadingPage = {
 <p>Only default branches are walked, which matches how GitHub counts contributions. Line counts read the first 300 files of a commit, and a commit over 20,000 lines is treated as a bulk import.</p>`],
     ['rankings', 'Rankings', `<p>Rankings list published profiles only. Setting a profile to private removes it from them immediately.</p>
 <p>A profile is ranked when it has positive usage in the period. Equal totals share a place and the next place is skipped: 1, 1, 3.</p>
-<p>All time ranks lifetime totals, undated usage included. A period ranks dated usage: the last 7 or 30 days or this month, through today’s date in UTC, or the whole of last month. Your dashboard’s own windows end today in your timezone, so the two can differ by a day.</p>
-<p>Account-wide usage counts once in a profile’s score. Ranking by one provider counts that tool alone. On My rankings, a device is credited with the usage attributable to it, and only you see that table.</p>
+<p>All time ranks lifetime totals. A period ranks dated usage: the last 7 or 30 days or this month, through today’s date in UTC, or the whole of last month. Your dashboard’s own windows end today in your timezone, so the two can differ by a day.</p>
+<p>Ranking by one provider counts that tool alone. On My rankings, a device is credited with the usage it logged, and only you see that table.</p>
 <p>Output token rankings count logged output. An exact model filter also uses logs. Active days count distinct reporting dates with positive usage. Longest streak counts consecutive active dates inside the period. Missing dates add nothing and interrupt a streak. Only positive scores qualify. These comparisons describe reported usage. Token volume does not measure developer productivity.</p>
-<p>Sorted by API-equivalent cost, a profile is ranked by what its logged responses in the period would cost at public list prices. Only usage found in logs is priced, so the figure can be lower than the cost on the profile’s own page, and a model without a list price adds no cost.</p>
+<p>Sorted by API-equivalent cost, a profile is ranked by what its logged responses in the period would cost at public list prices. A model without a list price adds no cost.</p>
 <p>The providers board counts, for each tool <code>oms</code> reads on its own, the published profiles that used it in the period, and their share of all ranked profiles. The models board does the same from logged responses, and lists a model only when it has a public list price. Both compare a period with the stretch right before it, and give a percentage only when that stretch had at least 25 profiles, because a percentage on a small base says little.</p>
 <p>A group’s board ranks members by tokens. Members can see each other’s usernames and period totals even with a private profile.</p>
 <p>Rankings rest on what each machine reports. The server checks that an upload is well formed and within limits. It cannot check that the usage happened, so read a ranking as what profiles report, not as an audit.</p>`],
@@ -71,9 +65,8 @@ const HOW_WE_COUNT: ReadingPage = {
 <p>GitHub numbers are collected by one machine at a time, when it uploads and the last collection is more than six hours old. With the daily upload, that is once a day.</p>
 <p>Public profile pages and images are cached for 5 minutes. So are the home page’s preview of the rankings and the rank on a profile page, which can lag by up to five minutes. Your own dashboard is never cached.</p>`],
     ['limits', 'Known limits', `<ul>
-<li>Claude Code has no account-wide figure for individual plans, so a machine without <code>oms</code> isn’t counted. Its statistics file isn’t a public format. If a future version changes it, <code>oms</code> keeps the last known total and uses logs.</li>
-<li>Codex’s account total assumes all your machines use one Codex account.</li>
-<li>Tools read from local logs, such as Gemini CLI, and imported usage cover only the machines running <code>oms</code>.</li>
+<li>Every tool, and imported usage, covers only the machines running <code>oms</code>, from the first logs it found there.</li>
+<li>Codex’s separate account total assumes all your machines use one Codex account.</li>
 <li>Hermes and Zed keep running counters, so a first scan, or a gap between scans, can place several days of their usage on one day.</li>
 <li>Copilot sessions without per-request token records, and Amp installations without local thread snapshots, can be incomplete.</li>
 <li>Uploads are capped at 20,000 changed rows per account per day. Anything over that goes through the next day.</li>
@@ -110,7 +103,7 @@ const PRIVACY: ReadingPage = {
 <h3>Machines</h3>
 <p>For each machine: an id, its name, its platform, its version of <code>oms</code>, when it was first and last seen, its last successful sync and a short reason if a usage upload failed. The id is a hash made on the machine from its hardware id, which itself never leaves it. The name is the machine’s own name unless you give it another.</p>
 <h3>Usage</h3>
-<p>For each machine, day, tool and model: input, output, cache-read and cache-write tokens, and the number of model responses. And each tool’s own lifetime figure as that machine last reported it, with its totals per model and per day where the tool gives them.</p>
+<p>For each machine, day, tool and model: input, output, cache-read and cache-write tokens, and the number of model responses. And a tool’s own lifetime figure as that machine last reported it, such as Codex’s account total, with its totals per day.</p>
 <h3>GitHub aggregates</h3>
 <p>One optional set of numbers per account, worked out on a machine. On new connections, run <code>oms sync --github</code> to enable this. Already connected machines keep their previous behavior. Among them: commits, pull requests, reviews and issues by month and year, weekly contributions, annual streaks, commit counts by hour and year, top languages by year, lines per language, lines added and removed, streaks, times to merge and review, and counts of stars, followers and organizations. It holds no repository names. With it comes your public GitHub profile: name, bio, company, location and status.</p>
 <p>It also counts who you co-author commits with. AI assistants are named. Bots are too, except a custom bot in a private repo, because its name can include an organization’s. People are named only if they have a GitHub account and co-authored in a public repo, counting those public commits only, or if you list them in your <code>oms</code> settings. Everyone else is an anonymous count.</p>

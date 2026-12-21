@@ -17,7 +17,7 @@ export type UsageTuple = [number, number, number, number, number];
 /** [input, output, cacheRead, cacheWrite] */
 export type TokenBreakdown = [number, number, number, number];
 
-/** A lifetime figure reported by a tool itself, which outlives deleted logs. */
+/** A lifetime figure reported by a tool itself. Only an account figure is read, and kept out of every total. */
 export interface ToolTotals {
   /** 'machine' covers one computer. 'account' covers every device on the account. */
   scope: 'machine' | 'account';

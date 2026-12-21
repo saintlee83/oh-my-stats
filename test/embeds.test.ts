@@ -321,7 +321,7 @@ test('the dashboard’s providers wear the colors the website gives them, and th
   assert.match(bars, /fill="var\(--ramp-low\)"><title>2026-11-09, Others: 110<\/title>/);
 });
 
-test('the ranking SVG shows lifetime public rank and reconciled 7- and 30-day totals ending today in UTC', async () => {
+test('the ranking SVG shows lifetime public rank and logged 7- and 30-day totals ending today in UTC', async () => {
   const context = app({ cache: fakeCache() });
   context.setTime('2026-11-09T23:30:00Z'); // Already November 10 in the profile timezone.
   const token = await signIn(context);
@@ -333,7 +333,7 @@ test('the ranking SVG shows lifetime public rank and reconciled 7- and 30-day to
   assert.equal(empty.headers.get('cache-control'), 'no-store');
   assert.match(await empty.text(), />Unranked<\/text>/);
 
-  // Both machines carry the same account report. Daily figures cover their logs up to November 3.
+  // Both machines carry the same account report. It counts in no ranking: only logs do.
   const totals = { codex: { scope: 'account', total: 2000, asOf: '2026-11-03',
     daily: { '2026-10-10': 1000, '2026-10-11': 10, '2026-11-02': 20, '2026-11-03': 30 } } };
   const days = { '2026-11-03': { 'codex/m': [12, 0, 0, 0, 1] }, '2026-11-09': { 'codex/m': [40, 0, 0, 0, 1] },
@@ -347,8 +347,8 @@ test('the ranking SVG shows lifetime public rank and reconciled 7- and 30-day to
   assert.match(response.headers.get('content-security-policy') ?? '', /default-src 'none'/);
   assert.equal(response.headers.get('cache-control'), SHARED);
   const image = await response.text();
-  assert.match(image, /Lifetime public rank #1 among 1 ranked public profile\. 2,090 lifetime tokens, 100 in the last 30 days and 70 in the last 7 days/);
-  assert.match(image, /<title>2026-11-03 · 30 tokens<\/title>/);
+  assert.match(image, /Lifetime public rank #1 among 1 ranked public profile\. 102 lifetime tokens, 52 in the last 30 days and 52 in the last 7 days/);
+  assert.match(image, /<title>2026-11-03 · 12 tokens<\/title>/);
   assert.doesNotMatch(image, /2026-11-10|2026-10-10/);
   assert.equal(await (await context.call('/u/OCTO/ranking.svg?extra=1')).text(), image);
   assert.match(await (await context.call(path + '?theme=tokyo-night')).text(), /--surface:#1a1b26/);
@@ -520,19 +520,19 @@ test('a year in review counts that year alone: its tokens, models, providers, Gi
   assert.ok(!dashboard.includes('in review') && !dashboard.includes('Every day of the year'), 'it is a part of its own, not in the dashboard');
 });
 
-test('a year’s list price is a minimum when its logs fall short of what the tool counted', () => {
+test('a year’s list price is a minimum when a logged model has no price, and an account figure changes nothing', () => {
   const prices = { 'gpt-9': { input: 1, output: 1, cacheRead: null, cacheWrite: null } };
-  const review = (logged: number) => {
+  const review = (unpriced: number) => {
     const machine: MachineUsage = {
       id: MACHINE_A,
-      days: { '2026-03-02': { 'codex/gpt-9': [logged, 0, 0, 0, 1] } },
-      totals: { codex: { scope: 'account', total: 100, asOf: '2026-03-02', daily: { '2026-03-02': 100 } } },
+      days: { '2026-03-02': { 'codex/gpt-9': [100, 0, 0, 0, 1], ...(unpriced ? { 'codex/mystery': [unpriced, 0, 0, 0, 1] } : {}) } },
+      totals: { codex: { scope: 'account', total: 9000, asOf: '2026-03-02', daily: { '2026-03-02': 9000 } } },
     };
     const metrics = { ...metricsOf({}, '2026-11-09T05:00:00Z'), tokens: computeTokens([machine], prices, 'UTC', new Date('2026-11-09T05:00:00Z'), null) };
     return renderComponent(metrics, 'year');
   };
-  assert.ok(review(40).includes('>≥$40</text>'), 'sixty tokens have no log, so no model and no price');
-  assert.ok(review(100).includes('>≈$100</text>'));
+  assert.ok(review(60).includes('>≥$100</text>'), 'sixty tokens have no price');
+  assert.ok(review(0).includes('>≈$100</text>'));
 });
 
 test('a year of 54 weeks still fits the width of a part, and days to come are told apart', () => {
@@ -557,7 +557,7 @@ test('a year in review without dated usage says so, and is neither cached nor of
   const cache = fakeCache();
   const context = app({ cache });
   const token = await signIn(context);
-  const totals = { claude: { scope: 'machine', total: 500, asOf: '2026-11-01' } };
+  const totals = { codex: { scope: 'account', total: 500, asOf: '2026-11-01' } };
   await context.call('/v1/usage', api(token, 'PUT', { ...upload(MACHINE_A), days: {}, totals }));
   await context.call('/v1/me', api(token, 'PATCH', { public: true }));
   const empty = await context.call('/u/octo/components/year.svg?year=2026');
