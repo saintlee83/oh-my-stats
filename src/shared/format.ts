@@ -145,9 +145,9 @@ export function table(rows: string[][], align: ('l' | 'r')[]): string[] {
 export const PROVIDERS: ReadonlyMap<string, string> = new Map([
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['gemini', 'Gemini CLI'],
   ['agy', 'Antigravity CLI'], ['amp', 'Amp'], ['cline-cli', 'Cline CLI'],
-  ['copilot-cli', 'GitHub Copilot CLI'],
+  ['copilot-cli', 'GitHub Copilot CLI'], ['gajae-code', 'Gajae-Code'],
   ['goose', 'Goose'], ['hermes-agent', 'Hermes Agent'], ['kilo-code', 'Kilo Code'],
-  ['kimi-cli', 'Kimi Code CLI'], ['oh-my-pi', 'Oh My Pi'], ['openclaw', 'OpenClaw'],
+  ['kimchi', 'Kimchi'], ['kimi-cli', 'Kimi Code CLI'], ['oh-my-pi', 'Oh My Pi'], ['openclaw', 'OpenClaw'],
   ['opencode', 'OpenCode'], ['pi', 'Pi'], ['qwen-code', 'Qwen Code'],
   ['roo-code', 'Roo Code'], ['zed', 'Zed'],
 ]);
